@@ -1,0 +1,28 @@
+{
+  "manifest_version": "0.3",
+  "name": "caelbit",
+  "display_name": "CaelBit",
+  "version": "0.0.0",
+  "description": "Lets Claude use the CaelBit memory editor that is open on this PC.",
+  "long_description": "CaelBit is a memory editor for single-player PC games. With this extension Claude can work in the CaelBit that is open on your PC: choose the game, scan for values, add them to the table, change and freeze them, run pointer scans, and open a table with its extensions, while you keep using your mouse and keyboard.\n\nNothing happens until you switch it on: in CaelBit, click Settings and turn on \"Let Claude use CaelBit\". Everything Claude does is written to CaelBit's Log tab. Only use it with single-player games.",
+  "author": {
+    "name": "The CaelBit authors"
+  },
+  "license": "MIT",
+  "keywords": ["caelbit", "memory editor", "games"],
+  "icon": "icon.png",
+  "server": {
+    "type": "binary",
+    "entry_point": "server/caelbit-claude.exe",
+    "mcp_config": {
+      "command": "${__dirname}/server/caelbit-claude.exe",
+      "args": [],
+      "env": {}
+    }
+  },
+  "tools": [],
+  "tools_generated": true,
+  "compatibility": {
+    "platforms": ["win32"]
+  }
+}

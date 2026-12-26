@@ -1,0 +1,128 @@
+# Example CaelBit table for a made-up game called "Game.exe".
+# It shows every kind of entry; the addresses are invented, so it won't work on a real game.
+# Use it as a template: open it in CaelBit, or edit it in any text editor.
+#
+# Numbers in addresses and offsets are hexadecimal (base 16), like in Cheat Engine.
+
+format = 1
+name = "Example game"
+version = 1              # optional: the table's own version, a whole number from 1 up. Raise it
+                         # when you hand out a changed table. CaelBit shows it after the name
+process = "Game.exe"
+notes = "Made-up addresses that show the file format."
+# Optional: the table's readme, a Markdown file in this folder that says how the table is used.
+# CaelBit shows it from the Readme button next to the table's name.
+readme = "example-table.md"
+
+# Names for values that entries can share. An entry uses the list with: list = "Levels".
+# The table then shows "Hard" where the number 2 would be, and offers the names when the value
+# is changed. Any other number can still be typed.
+[[list]]
+name = "Levels"
+
+[list.values]
+0 = "Easy"
+1 = "Normal"
+2 = "Hard"
+
+# A plain address. Only good until the game restarts.
+# "copies" lists other places where the game keeps the same number; they are written together.
+[[entry]]
+name = "Gold (plain address)"
+type = "u32"
+address = "1F2A3B4C5D0"
+copies = ["1F2A3B4C9A0", "1F2A5D001C8"]
+
+# Inside the game's program file: stays good across restarts (until the game is updated).
+[[entry]]
+name = "Difficulty"
+type = "u8"
+address = "Game.exe+2B4F10"
+group = "World"
+list = "Levels"          # its numbers have the names of the list "Levels" above
+
+# A pointer chain: read the address stored at Game.exe+5A1F20, add 40, read again, add 18.
+[[entry]]
+name = "Silver"
+type = "u32"
+address = "Game.exe+5A1F20"
+offsets = ["0x40", "0x18"]
+group = "Player"
+step = "1000"            # used by increase/decrease hotkeys without their own amount
+
+[[entry.hotkey]]
+keys = "Ctrl+F1"
+action = "increase"      # toggle_freeze, freeze, unfreeze, set, increase, decrease
+
+[[entry.hotkey]]
+keys = "Ctrl+F2"
+action = "set"
+value = "999999"
+
+# A game that shows 500 and keeps 50000 in memory, 100 times as much. The table shows 500 and
+# takes 500, and the step and the hotkeys are the game's numbers too: Ctrl+F3 adds 250.
+[[entry]]
+name = "Income"
+type = "i64"
+address = "Game.exe+5A2440"
+group = "Player"
+multiplier = 100
+step = "250"
+
+[[entry.hotkey]]
+keys = "Ctrl+F3"
+action = "increase"
+
+# Found with a byte pattern (a "signature"), which usually survives game updates.
+# The pattern finds the code "mov rax,[rip+????????]"; the address it reads is the start of the chain.
+[[entry]]
+name = "Health"
+type = "f32"
+group = "Player"
+offsets = ["0x40", "0x1C"]
+freeze = "no_drop"       # when frozen it may rise (healing), and is put back when it falls.
+                         # The others are "hold" (keep one value, the default) and "no_rise".
+
+[entry.pattern]
+bytes = "48 8B 05 ?? ?? ?? ?? 48 85 C0 74 ?? 8B 48 18"
+module = "Game.exe"
+rip_disp = 3             # the 4-byte distance starts 3 bytes into the match
+rip_end = 7              # that instruction is 7 bytes long
+
+[[entry.hotkey]]
+keys = "F5"
+action = "toggle_freeze"
+
+# Uses a name that the extension below registers when it finds the player.
+[[entry]]
+name = "Player name"
+type = "string"
+length = 32
+address = "[PlayerPtr]+80"
+group = "Player"
+
+# Names for values that belong to this one entry: number = "name".
+# (A number with a point in it goes in quotes: "0.5" = "Half".)
+[[entry]]
+name = "Weather"
+type = "u8"
+address = "Game.exe+2B4F14"
+group = "World"
+
+[entry.values]
+0 = "Clear"
+1 = "Rain"
+2 = "Snow"
+
+# Extensions are listed by file name, relative to this table's folder.
+# The other four lines are optional: what the extension is called in CaelBit, one line about
+# what it does, its readme (a Markdown file in this folder that says how the extension is used),
+# and whether the table's entries need it (here "Player name" does: it starts from a name this
+# extension gives). A needed extension can't be left out when CaelBit asks which of the table's
+# extensions to turn on.
+[[extension]]
+file = "example-extension.rhai"
+name = "Example helpers"
+about = "Finds the player, and adds buttons for gold and health."
+readme = "example-extension.md"
+needed = true

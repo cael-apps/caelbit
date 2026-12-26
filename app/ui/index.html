@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CaelBit</title>
+<link rel="icon" href="icon-128.png">
+<link rel="stylesheet" href="base-tokens.css">
+<link rel="stylesheet" href="chrome.css">
+<link id="theme-css" rel="stylesheet" href="themes/default.css">
+<style id="user-theme-css"></style>
+<link rel="stylesheet" href="app.css">
+<style id="user-custom-css"></style>
+</head>
+<body>
+<a id="skip-link" class="skip-link" href="#main">Skip to main content</a>
+<div id="sr-announcer" class="sr-only" role="status" aria-live="polite" aria-atomic="true"></div>
+<div id="app">
+  <header id="toolbar" role="toolbar" aria-label="CaelBit toolbar"></header>
+
+  <main id="main" tabindex="-1">
+    <!-- ======================= scanner ======================= -->
+    <section id="scanner" class="panel">
+      <div id="target-section" class="target-section" aria-label="Target program">
+        <div class="target-head">
+          <span class="target-title">Target program</span>
+          <span id="target-status" class="target-status muted small">Not attached</span>
+        </div>
+        <div class="proc-box">
+          <button id="btn-proc" type="button" class="btn proc-btn" title="Choose the game or program to work with">
+            <span class="dot" id="proc-dot"></span>
+            <span id="proc-label">Choose a program…</span>
+          </button>
+          <button id="btn-detach" type="button" class="tb-btn icon-btn hidden" title="Stop working with this program (detach)" aria-label="Detach from program">✕</button>
+        </div>
+      </div>
+      <div class="panel-head"><h2>Find a value</h2><span id="scan-pass" class="muted small"></span></div>
+      <div class="scan-form">
+        <label class="field">
+          <span>Value</span>
+          <div class="row2">
+            <input id="scan-value" type="text" spellcheck="false" autocomplete="off" placeholder="e.g. 734551">
+            <span id="scan-and" class="and hidden">and</span>
+            <input id="scan-value2" type="text" class="hidden" spellcheck="false" autocomplete="off" placeholder="upper value">
+          </div>
+        </label>
+        <div class="grid2">
+          <label class="field">
+            <span>Scan type</span>
+            <select id="scan-type"></select>
+          </label>
+          <label class="field">
+            <span>Value type</span>
+            <select id="scan-vtype"></select>
+          </label>
+        </div>
+        <p id="scan-hint" class="hint"></p>
+        <details class="opts">
+          <summary>Scan options</summary>
+          <label class="check"><input type="checkbox" id="opt-writable" checked> Only memory the program can change <span class="muted">(faster; game values live here)</span></label>
+          <label class="check"><input type="checkbox" id="opt-aligned" checked> Only aligned positions <span class="muted">(much faster; almost always right)</span></label>
+          <label class="check"><input type="checkbox" id="opt-mapped"> Also memory-mapped files <span class="muted">(rarely needed)</span></label>
+        </details>
+        <div class="btn-row">
+          <button id="btn-first" class="btn primary">First scan</button>
+          <button id="btn-next" class="btn primary hidden">Next scan</button>
+          <button id="btn-undo-scan" class="btn hidden" title="Go back to the results from before the last Next scan">Undo scan</button>
+          <button id="btn-reset" class="btn hidden" title="Forget these results and start over">New scan</button>
+          <button id="btn-cancel" class="btn danger hidden">Cancel</button>
+        </div>
+        <div id="scan-progress" class="progress hidden"><div class="bar"><div class="fill"></div></div><div class="ptext"></div></div>
+      </div>
+
+      <div class="results">
+        <div class="results-head">
+          <span id="res-count" class="count">No scan yet</span>
+          <div class="pager" id="res-pager">
+            <button type="button" class="btn small" id="res-prev" title="Previous page" aria-label="Previous scan results page">◀</button>
+            <span id="res-range" class="muted small"></span>
+            <button type="button" class="btn small" id="res-next" title="Next page" aria-label="Next scan results page">▶</button>
+          </div>
+        </div>
+        <div class="results-actions">
+          <button id="btn-res-add" class="btn small" disabled title="Add the selected addresses to your table (or double-click a row)">Add to table</button>
+          <button id="btn-res-link" class="btn small" disabled title="Add the selected addresses as ONE entry. Use this when the game keeps the same value in several places: they are changed, frozen and hotkeyed together.">Add as copies</button>
+          <button id="btn-res-ptr" class="btn small" disabled title="Look for a pointer chain that leads to this address">Pointer scan…</button>
+          <span class="muted small sel-note" id="res-sel"></span>
+        </div>
+        <div class="tbl-wrap" id="res-wrap" tabindex="0" aria-label="Scan results">
+          <table class="grid" id="res-table">
+            <thead><tr><th class="c-raddr">Address</th><th>Value</th><th>Previous</th></tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="empty" id="res-empty">
+            <p><b>How it works:</b> type a number you can see in the game (like your gold), click <b>First scan</b>, then change that number in the game, type the new number and click <b>Next scan</b>. Repeat until only a few addresses are left.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================= right side ======================= -->
+    <section id="right" class="panel">
+      <nav class="tabs" role="tablist" aria-label="Workspace views">
+        <button type="button" class="tab active" id="tab-btn-table" role="tab" data-tab="table" aria-controls="tab-table" aria-selected="true" tabindex="0">Table <span class="badge" id="tab-table-n"></span></button>
+        <button type="button" class="tab" id="tab-btn-ext" role="tab" data-tab="ext" aria-controls="tab-ext" aria-selected="false" tabindex="-1">Extensions <span class="badge" id="tab-ext-n"></span></button>
+        <button type="button" class="tab" id="tab-btn-pointer" role="tab" data-tab="pointer" aria-controls="tab-pointer" aria-selected="false" tabindex="-1">Pointer scan <span class="badge" id="tab-ptr-n"></span></button>
+        <button type="button" class="tab" id="tab-btn-mem" role="tab" data-tab="mem" aria-controls="tab-mem" aria-selected="false" tabindex="-1">Memory</button>
+        <button type="button" class="tab" id="tab-btn-log" role="tab" data-tab="log" aria-controls="tab-log" aria-selected="false" tabindex="-1">Log <span class="badge" id="tab-log-n"></span></button>
+      </nav>
+
+      <!-- table -->
+      <div class="tab-body" id="tab-table" role="tabpanel" aria-labelledby="tab-btn-table" tabindex="0">
+        <div class="toolbar">
+          <button id="btn-entry-add" class="btn small" title="Add an address, pointer or byte pattern by hand">+ Add manually</button>
+          <button id="btn-entry-refresh" type="button" class="btn small icon-btn" title="Refresh values (Ctrl+R / F5)" aria-label="Refresh values"><svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg></button>
+          <button id="btn-entry-edit" class="btn small" disabled>Edit…</button>
+          <button id="btn-entry-set" class="btn small" disabled title="Type one value for all selected entries (or press Enter)">Set value…</button>
+          <button id="btn-entry-link" class="btn small" disabled>Link copies</button>
+          <button id="btn-entry-del" class="btn small" disabled>Delete</button>
+          <button id="btn-entry-up" type="button" class="btn small" disabled title="Move up" aria-label="Move selected entry up">▲</button>
+          <button id="btn-entry-down" type="button" class="btn small" disabled title="Move down" aria-label="Move selected entry down">▼</button>
+          <span class="muted small sel-note" id="entry-sel"></span>
+          <button id="btn-columns" class="btn small" title="Choose which columns the table shows. To make a column wider or narrower, drag the line after its heading.">Columns…</button>
+        </div>
+        <div class="tbl-wrap" tabindex="0" aria-label="Table entries">
+          <!-- Which columns are shown and how wide they are is set by app.js (applyColumns); the
+               table starts with the usual ones: Freeze, Name, Value and Notes. -->
+          <table class="grid entries hide-address hide-hotkeys" id="entry-table">
+            <thead><tr>
+              <th class="c-frz" title="Freeze: keep writing the value so the game can't change it">Freeze</th>
+              <!-- (the button folds every group at once, or unfolds them; app.js shows it while the
+                   table has groups. Its arrow comes from the style sheet, so the heading's text is "Name".) -->
+              <th class="c-name"><button id="btn-fold-all" class="fold-all hidden" type="button" aria-expanded="false" aria-label="Expand all groups"></button>Name</th><th class="c-type">Type</th><th class="c-val">Value</th><th class="c-addr">Address</th><th class="c-keys">Hotkeys</th>
+              <th class="c-notes" title="What you wrote about an entry (Edit…, Notes). Point at a note to read all of it.">Notes</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+          <div class="empty" id="entry-empty">
+            <p>Your table is empty.</p>
+            <p><button id="btn-open-empty" class="btn primary" title="Open a saved table: a table file, or a one-file table (.zip) (Ctrl+O)">Open a table…</button></p>
+            <p class="muted">Or make your own: find a value with the scanner on the left and add it here, or import a Cheat Engine table.</p>
+            <p class="muted">You can also drop a table (.toml, .zip), Cheat Engine table (.ct), or pointer results (.caelbit-ptr) onto this window.</p>
+            <p class="muted">Tip: right-click entries, scan results and other rows for more actions.</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- pointer scan -->
+      <div class="tab-body hidden" id="tab-pointer" role="tabpanel" aria-labelledby="tab-btn-pointer" tabindex="0">
+        <div class="ptr-intro muted small">
+          Addresses usually change every time the game starts. A <b>pointer chain</b> is a path from a fixed spot in the game's files to your value, so it keeps working after a restart.
+        </div>
+        <div class="ptr-form">
+          <label class="field"><span>Address to find</span><input id="ptr-target" type="text" spellcheck="false" placeholder="e.g. 1F2A3B4C5D0 (from the scan results)"></label>
+          <label class="field"><span>Value type</span><select id="ptr-vtype"></select></label>
+          <label class="field small-f" title="How many pointer steps a chain may have. 4–5 finds most values; more takes longer."><span>Max steps</span><input id="ptr-depth" type="number" min="1" max="7" value="4"></label>
+          <label class="field small-f" title="Largest offset (hex) added at each step. 1000 is a good start; try 2000–4000 if nothing is found."><span>Max offset (hex)</span><input id="ptr-offset" type="text" value="1000"></label>
+          <label class="field small-f" title="Stop after this many chains"><span>Max results</span><input id="ptr-max" type="number" min="100" value="20000"></label>
+          <label class="field" title="Optional. Only start chains in these program files, separated by commas (e.g. the game's .exe). Leave empty for any."><span>Only start in (optional)</span><input id="ptr-mods" type="text" spellcheck="false" placeholder="e.g. Game.exe"></label>
+        </div>
+        <div class="btn-row">
+          <button id="btn-ptr-start" class="btn primary">Start pointer scan</button>
+          <button id="btn-ptr-cancel" class="btn danger hidden">Cancel</button>
+          <button id="btn-ptr-clear" class="btn" disabled>Clear results</button>
+          <button id="btn-ptr-save" class="btn" disabled title="Save the chains to a file, so you can filter them after restarting the game even if CaelBit was closed">Save results…</button>
+          <button id="btn-ptr-open" class="btn" title="Open pointer scan results you saved before">Open results…</button>
+        </div>
+        <div id="ptr-progress" class="progress hidden"><div class="bar"><div class="fill"></div></div><div class="ptext"></div></div>
+
+        <details class="rescan" id="ptr-rescan">
+          <summary>After restarting the game: keep only the chains that still work</summary>
+          <p class="muted small">Find your value again with the scanner, then filter here. Repeat after a few restarts until only good chains are left.</p>
+          <div class="rescan-row">
+            <label class="field"><span>Keep chains that point to this address</span><input id="ptr-f-addr" type="text" spellcheck="false" placeholder="new address"></label>
+            <button id="btn-ptr-f-addr" class="btn">Filter</button>
+          </div>
+          <div class="rescan-row">
+            <label class="field"><span>…or keep chains whose value is</span><input id="ptr-f-val" type="text" spellcheck="false" placeholder="e.g. 734551"></label>
+            <button id="btn-ptr-f-val" class="btn">Filter</button>
+          </div>
+        </details>
+
+        <div class="results-head">
+          <span><span id="ptr-count" class="count">No pointer scan yet</span> <span id="ptr-unsaved" class="dirty hidden" title="These pointer chains aren't saved to a file. Click Save results… to keep them.">● not saved</span></span>
+          <div class="pager">
+            <button type="button" class="btn small" id="ptr-prev" title="Previous page" aria-label="Previous pointer results page">◀</button>
+            <span id="ptr-range" class="muted small"></span>
+            <button type="button" class="btn small" id="ptr-next" title="Next page" aria-label="Next pointer results page">▶</button>
+          </div>
+        </div>
+        <div class="tbl-wrap" tabindex="0" aria-label="Pointer scan results">
+          <table class="grid" id="ptr-table">
+            <thead><tr><th class="c-pbase">Starts at</th><th class="c-poff">Offsets</th><th class="c-pto">Points to</th><th>Value</th><th class="c-pact"></th></tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- memory viewer -->
+      <div class="tab-body hidden" id="tab-mem" role="tabpanel" aria-labelledby="tab-btn-mem" tabindex="0">
+        <div class="mem-bar">
+          <button id="mem-back" type="button" class="btn small" title="Back to the previous address" disabled>◀ Back</button>
+          <input id="mem-addr" type="text" spellcheck="false" placeholder="Address, e.g. 4E2FAFC7458 or Game.exe+1A2B3C">
+          <button id="mem-go" type="button" class="btn small primary">Go</button>
+          <label class="inline">Show as <select id="mem-mode"></select></label>
+          <button id="mem-up" type="button" class="btn small" title="Earlier addresses (Page Up)" aria-label="Scroll memory up">▲</button>
+          <button id="mem-down" type="button" class="btn small" title="Later addresses (Page Down)" aria-label="Scroll memory down">▼</button>
+        </div>
+        <div class="mem-main">
+          <div class="mem-grid-wrap" id="mem-wrap" tabindex="0" aria-label="Memory viewer">
+            <table class="grid mem" id="mem-table"><thead></thead><tbody></tbody></table>
+            <div class="empty" id="mem-empty">
+              <p>See the memory around an address, live.</p>
+              <p class="muted">Right-click an entry, a scan result or a pointer chain and choose <b>Browse memory here</b>, or type an address above. Numbers that change flash red and bold with a dot marker. Double-click a value to change it; right-click for more.</p>
+            </div>
+          </div>
+          <aside class="mem-inspect" id="mem-inspect"></aside>
+        </div>
+      </div>
+
+      <!-- extensions -->
+      <div class="tab-body hidden" id="tab-ext" role="tabpanel" aria-labelledby="tab-btn-ext" tabindex="0">
+        <div class="toolbar">
+          <button id="btn-ext-add" class="btn small">+ Add extension…</button>
+          <span class="muted small">Extensions are small scripts (.rhai files) that add buttons and hotkeys for a game. They can read and change the attached program's memory, but can't open your files or use the internet.</span>
+        </div>
+        <div id="ext-list"></div>
+        <div class="empty" id="ext-empty">
+          <p>No extensions in this table.</p>
+          <p class="muted">Add a .rhai script that came with a table, or write your own (see the README).</p>
+        </div>
+      </div>
+
+      <!-- log -->
+      <div class="tab-body hidden" id="tab-log" role="tabpanel" aria-labelledby="tab-btn-log" tabindex="0">
+        <div class="toolbar">
+          <button id="btn-log-clear" class="btn small">Clear view</button>
+          <label class="check small"><input type="checkbox" id="log-follow" checked> Follow new lines</label>
+        </div>
+        <div id="log-list" class="log-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="status-bar" aria-label="Status bar">
+    <div class="sb-left-zone">
+      <span id="status-ram" class="status-ram hidden" title="CaelBit's own memory usage"></span>
+      <span id="status-ram-sep" class="sb-sep hidden" aria-hidden="true"></span>
+      <span id="status-text">Ready</span>
+    </div>
+    <div class="sb-right-zone">
+      <span id="status-summary" class="sb-item sb-mono"></span>
+    </div>
+  </footer>
+</div>
+
+<div id="popover-root"></div>
+<div id="modal-root"></div>
+<div id="toasts"></div>
+<script src="chrome.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

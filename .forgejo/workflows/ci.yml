@@ -1,0 +1,146 @@
+name: Forgejo CI
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+jobs:
+  privacy:
+    name: privacy
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout full history
+        uses: https://data.forgejo.org/actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Ensure tags are fetched
+        run: git fetch --tags --force || true
+
+      - name: Run CI helper self-tests
+        run: |
+          python3 -I scripts/ci/privacy_check.py --self-test
+          python3 -I scripts/ci/already_passed.py --self-test
+
+      - name: Scan repository and history for privacy leaks
+        env:
+          PRIVACY_DENYLIST: ${{ secrets.PRIVACY_DENYLIST }}
+        run: python3 -I scripts/ci/privacy_check.py
+
+  linux:
+    name: linux
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Check if commit already passed
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/already_passed.py linux >> "$GITHUB_ENV" || echo "ALREADY_PASSED=0" >> "$GITHUB_ENV"
+
+      - name: Install build tools
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/install.sh base node
+
+      - name: Check formatting
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh fmt
+
+      - name: Clippy (Linux)
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh clippy-linux
+
+      - name: Test (Linux)
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh rust-linux
+
+      - name: Official MCP client interop tests
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh interop
+
+      - name: CI helper script tests
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh tools
+
+  windows-wine:
+    name: windows-wine
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Check if commit already passed
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/already_passed.py windows-wine >> "$GITHUB_ENV" || echo "ALREADY_PASSED=0" >> "$GITHUB_ENV"
+
+      - name: Install MinGW-w64 and Wine
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/install.sh base wine
+
+      - name: Clippy (x86_64-pc-windows-gnu)
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh clippy-windows
+
+      - name: Run Windows tests under Wine
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh rust-wine
+
+  window:
+    name: window
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Check if commit already passed
+        env:
+          FORGEJO_TOKEN: ${{ github.token }}
+        run: python3 -I scripts/ci/already_passed.py window >> "$GITHUB_ENV" || echo "ALREADY_PASSED=0" >> "$GITHUB_ENV"
+
+      - name: Install graphical test tools
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/install.sh base window
+
+      - name: UI test (browser against mock backend)
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh ui
+
+      - name: E2E test (real app against testtarget)
+        if: env.ALREADY_PASSED != '1'
+        run: bash scripts/ci/run.sh e2e
+
+      - name: Keep screenshots on failure
+        if: failure() && env.ALREADY_PASSED != '1'
+        uses: https://data.forgejo.org/forgejo/upload-artifact@v4
+        with:
+          name: screenshots
+          path: |
+            /tmp/caelbit-ui-shots
+            /tmp/caelbit-e2e-shots
+          if-no-files-found: ignore
+
+  audit:
+    name: audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: https://data.forgejo.org/actions/checkout@v4
+
+      - name: Install pinned cargo-audit and verify checksum
+        run: |
+          set -euo pipefail
+          URL="https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-musl-v0.23.0.tgz"
+          SHA256="4f01c74ed84b2dffd0b1d37012a62cdf2a92c96e25bdf8eec7fcc0d4d3eb7811"
+          tmpdir=$(mktemp -d)
+          curl -fsSL "$URL" -o "$tmpdir/cargo-audit.tgz"
+          echo "$SHA256  $tmpdir/cargo-audit.tgz" | sha256sum -c -
+          tar -xzf "$tmpdir/cargo-audit.tgz" -C "$tmpdir"
+          bin=$(find "$tmpdir" -type f -name cargo-audit | head -n 1)
+          install -m 0755 "$bin" /usr/local/bin/cargo-audit
+          rm -rf "$tmpdir"
+
+      - name: Run RustSec audit
+        run: cargo-audit audit

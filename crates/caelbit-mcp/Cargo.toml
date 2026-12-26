@@ -1,0 +1,24 @@
+[package]
+name = "caelbit-mcp"
+description = "Lets Claude use a running CaelBit: a small MCP server that only this PC can reach"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+caelbit-core = { path = "../caelbit-core" }
+caelbit-app = { path = "../caelbit-app" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tiny_http = "0.12"
+getrandom = "0.3"
+base64 = "0.22"
+dirs = "7"
+
+# The small program the Claude desktop app starts; see src/helper.rs.
+[[bin]]
+name = "caelbit-claude"
+path = "src/bin/caelbit-claude.rs"
+
+[dev-dependencies]
+tempfile = "3"

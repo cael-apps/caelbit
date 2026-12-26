@@ -1,0 +1,32 @@
+[
+  {
+    "path": ".cargo/config.toml.example",
+    "line_sha256": "32ab1e3eb7a8ac5bd661e17f6cf736098d20a156796e751783d544e36368d248",
+    "reason": "YOUR_USER placeholder in example cargo config"
+  },
+  {
+    "path": ".cargo/config.toml.example",
+    "line_sha256": "2c030de4ccd094a028f1aa45a4491cea38d25c103d00198ba1d2e0c1436fa19c",
+    "reason": "YOUR_USER placeholder in example cargo config"
+  },
+  {
+    "path": ".cargo/config.toml.example",
+    "line_sha256": "9fe2d3f6185fa9c31f1177160f278d59af16f30a42c1c3fa78a61a3f811e3f2d",
+    "reason": "YOUR_USER placeholder in example cargo config"
+  },
+  {
+    "path": ".github/workflows/release.yml",
+    "line_sha256": "db635c21aec8e29b3a0e2fedbc97f18a533d9ead475cfc57222ecfa1c47fcf8e",
+    "reason": "Hosted runner path check inside release binary verification step"
+  },
+  {
+    "path": "crates/caelbit-app/tests/integration/within_bounds.rs",
+    "line_sha256": "ff2cfc650326d858979be246b426fc79ba975032dfd28e88db129d1a0ccdc250",
+    "reason": "Synthetic Unix path fixture in local-path validation unit test"
+  },
+  {
+    "path": "crates/caelbit-core/src/pack.rs",
+    "line_sha256": "a0603bf080ba1dd439be7f7f44c4e43b0c4873e2a18a7ac94b2b1bf5109bbb9a",
+    "reason": "Synthetic Unix path fixture in zip pack escape rejection unit test"
+  }
+]

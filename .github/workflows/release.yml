@@ -1,0 +1,346 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v0.16.0) when triggered manually"
+        required: false
+        default: "v0.16.0"
+
+permissions:
+  contents: write
+  id-token: write
+  attestations: write
+
+jobs:
+  build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            artifact: caelbit-windows-x64.zip
+          - name: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            artifact: caelbit-windows-arm64.zip
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup MSVC environment
+        uses: TheMrMilchmann/setup-msvc-dev@v4
+        with:
+          arch: ${{ matrix.name }}
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Node.js for mcpb
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-${{ matrix.target }}
+
+      - name: Verify release tag matches Cargo.toml version
+        if: github.ref_type == 'tag'
+        shell: pwsh
+        run: |
+          $tagVer = "${{ github.ref_name }}".TrimStart('v', 'V')
+          $cargoToml = Get-Content -Raw Cargo.toml
+          if ($cargoToml -notmatch '(?m)^version\s*=\s*"([^"]+)"') {
+            throw "Could not parse workspace version from Cargo.toml"
+          }
+          $pkgVer = $Matches[1]
+          if ($tagVer -ne $pkgVer) {
+            throw "Tag version ($tagVer) does not match Cargo.toml version ($pkgVer)"
+          }
+          Write-Host "Verified release tag v$tagVer matches Cargo.toml"
+
+      - name: Build testtarget and run tests
+        run: |
+          cargo build -p caelbit-core --bin testtarget --target ${{ matrix.target }}
+          cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Build release binaries with stripped host paths
+        shell: pwsh
+        run: |
+          $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE ".cargo" }
+          $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME } else { Join-Path $env:USERPROFILE ".rustup" }
+          $prefixes = @(
+            @{ Path = $cargoHome; Target = "/cargo" },
+            @{ Path = $rustupHome; Target = "/rustup" },
+            @{ Path = $env:USERPROFILE; Target = "/user" },
+            @{ Path = $env:GITHUB_WORKSPACE; Target = "/src" }
+          )
+          $flags = @()
+          foreach ($entry in $prefixes) {
+            if ([string]::IsNullOrWhiteSpace($entry.Path)) { continue }
+            $clean = $entry.Path.TrimEnd('\', '/')
+            $flags += "--remap-path-prefix=$clean=$($entry.Target)"
+            if ($clean.Length -ge 2 -and $clean[1] -eq ':') {
+              $rest = $clean.Substring(1)
+              $flags += "--remap-path-prefix=$($clean.Substring(0, 1).ToLowerInvariant())$rest=$($entry.Target)"
+              $flags += "--remap-path-prefix=$($clean.Substring(0, 1).ToUpperInvariant())$rest=$($entry.Target)"
+            }
+          }
+          $env:RUSTFLAGS = (($flags | Select-Object -Unique) -join " ")
+          cargo build -p caelbit --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo build -p caelbit-mcp --bin caelbit-claude --release --target ${{ matrix.target }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Stage release package, verify privacy, and compute SHA-256
+        shell: pwsh
+        run: |
+          $cargoToml = Get-Content -Raw Cargo.toml
+          $null = $cargoToml -match '(?m)^version\s*=\s*"([^"]+)"'
+          $ver = $Matches[1]
+
+          $relDir = "target\${{ matrix.target }}\release"
+          $caelbitExe = Join-Path $relDir "caelbit.exe"
+          $helperExe = Join-Path $relDir "caelbit-claude.exe"
+
+          $usersDir = "C:" + "\Users\"
+          foreach ($bin in @($caelbitExe, $helperExe)) {
+            $bytes = [System.IO.File]::ReadAllBytes($bin)
+            $ascii = [System.Text.Encoding]::ASCII.GetString($bytes)
+            foreach ($forbidden in @("runneradmin", $usersDir)) {
+              if ($ascii.IndexOf($forbidden, [System.StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                throw "Release binary $bin unexpectedly contains host path string: $forbidden"
+              }
+            }
+          }
+
+          Push-Location scripts\ci\tools
+          npm ci --no-audit --no-fund
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Pop-Location
+          $mcpb = Join-Path (Resolve-Path "scripts\ci\tools\node_modules\.bin").Path "mcpb.cmd"
+
+          $stageRoot = "dist\stage"
+          $stage = Join-Path $stageRoot "CaelBit"
+          $bundle = "dist\bundle"
+          Remove-Item -Recurse -Force -ErrorAction SilentlyContinue $stageRoot, $bundle
+          New-Item -ItemType Directory -Force -Path (Join-Path $stage "examples"), (Join-Path $bundle "server") | Out-Null
+
+          Copy-Item $caelbitExe (Join-Path $stage "CaelBit.exe") -Force
+          Copy-Item $helperExe (Join-Path $stage "caelbit-claude.exe") -Force
+          $loaderDll = Join-Path $relDir "WebView2Loader.dll"
+          if (Test-Path $loaderDll) {
+            Copy-Item $loaderDll $stage -Force
+          }
+          Copy-Item "README.md", "LICENSE", "THIRD_PARTY_LICENSES.md" $stage -Force
+          Copy-Item "examples\*" (Join-Path $stage "examples") -Recurse -Force
+
+          $ask = '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' + "`n"
+          $toolsJson = $ask | & $helperExe --settings (Join-Path $env:RUNNER_TEMP "no-such-settings.json")
+          $toolsResp = $toolsJson | ConvertFrom-Json
+          $manifest = Get-Content -Raw "crates\caelbit-mcp\bundle\manifest.json" | ConvertFrom-Json
+          $manifest.version = $ver
+          $manifest.tools = @($toolsResp.result.tools | ForEach-Object { @{ name = $_.name; description = $_.description } })
+          if ($manifest.tools.Count -lt 20) {
+            throw "Unexpectedly few MCP tools returned by caelbit-claude.exe: $($manifest.tools.Count)"
+          }
+          $manifestOut = Join-Path $bundle "manifest.json"
+          [System.IO.File]::WriteAllText($manifestOut, ($manifest | ConvertTo-Json -Depth 10), [System.Text.UTF8Encoding]::new($false))
+          Copy-Item "app\icons\icon.png" (Join-Path $bundle "icon.png") -Force
+          Copy-Item $helperExe (Join-Path $bundle "server\caelbit-claude.exe") -Force
+          & $mcpb validate $manifestOut
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $mcpbOut = Join-Path (Resolve-Path $stage).Path "CaelBit-for-Claude.mcpb"
+          & $mcpb pack (Resolve-Path $bundle).Path $mcpbOut
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Remove-Item -Recurse -Force $bundle
+
+          $zipPath = "dist\${{ matrix.artifact }}"
+          Remove-Item -Force -ErrorAction SilentlyContinue $zipPath
+          Compress-Archive -Path $stage -DestinationPath $zipPath -CompressionLevel Optimal
+          Remove-Item -Recurse -Force $stageRoot
+
+          $hash = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToUpperInvariant()
+          "$hash  ${{ matrix.artifact }}" | Out-File -FilePath "$zipPath.sha256" -Encoding ascii
+          Write-Host "SHA256 (${{ matrix.artifact }}): $hash"
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/${{ matrix.artifact }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-${{ matrix.name }}
+          path: dist/*
+
+  build-linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: x64
+            runner: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            artifact: caelbit-linux-x64.tar.gz
+          - name: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            artifact: caelbit-linux-arm64.tar.gz
+    runs-on: ${{ matrix.runner }}
+    container: debian:bookworm
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build, GTK, and WebKitGTK dependencies
+        run: |
+          DEBIAN_FRONTEND=noninteractive apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential ca-certificates curl git binutils xz-utils python3 \
+            libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev pkg-config fontconfig \
+            librsvg2-dev libayatana-appindicator3-dev libssl-dev
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Node.js for mcpb
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Cargo cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: bookworm-${{ matrix.target }}
+
+      - name: Verify release tag matches Cargo.toml version
+        if: github.ref_type == 'tag'
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          TAG_VER="${TAG_VER#V}"
+          PKG_VER="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          if [ "$TAG_VER" != "$PKG_VER" ]; then
+            echo "Tag version ($TAG_VER) does not match Cargo.toml version ($PKG_VER)" >&2
+            exit 1
+          fi
+          echo "Verified release tag v$TAG_VER matches Cargo.toml"
+
+      - name: Build testtarget and run tests
+        run: |
+          cargo build -p caelbit-core --bin testtarget --target ${{ matrix.target }}
+          cargo test --workspace --target ${{ matrix.target }}
+
+      - name: Build release binaries with stripped host paths
+        run: |
+          CARGO_HOME_DIR="${CARGO_HOME:-$HOME/.cargo}"
+          RUSTUP_HOME_DIR="${RUSTUP_HOME:-$HOME/.rustup}"
+          export RUSTFLAGS="--remap-path-prefix=${CARGO_HOME_DIR}=/cargo --remap-path-prefix=${RUSTUP_HOME_DIR}=/rustup --remap-path-prefix=${HOME}=/user --remap-path-prefix=/root=/user --remap-path-prefix=/github/home=/user --remap-path-prefix=${GITHUB_WORKSPACE}=/src"
+          cargo build -p caelbit --release --target ${{ matrix.target }}
+          cargo build -p caelbit-mcp --bin caelbit-claude --release --target ${{ matrix.target }}
+
+      - name: Stage release package, verify privacy, and compute SHA-256
+        run: |
+          REL="target/${{ matrix.target }}/release"
+          BIN="$REL/caelbit"
+          HELPER="$REL/caelbit-claude"
+          for b in "$BIN" "$HELPER"; do
+            if strings "$b" | grep -Eaiq '/home/runner|/github/workspace|/github/home|runneradmin'; then
+              echo "Release binary $b unexpectedly contains host path string" >&2
+              exit 1
+            fi
+          done
+
+          (cd scripts/ci/tools && npm ci --no-audit --no-fund)
+          MCPB="$PWD/scripts/ci/tools/node_modules/.bin/mcpb"
+          VER="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+
+          rm -rf dist
+          mkdir -p dist/pkg/examples dist/bundle/server
+          cp "$BIN" "$HELPER" README.md LICENSE THIRD_PARTY_LICENSES.md dist/pkg/
+          cp -r examples/. dist/pkg/examples/
+          chmod +x dist/pkg/caelbit dist/pkg/caelbit-claude
+
+          python3 - "$HELPER" "$VER" <<'PY'
+          import json, subprocess, sys
+          helper, ver = sys.argv[1], sys.argv[2]
+          ask = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}}) + "\n"
+          out = subprocess.run([helper, "--settings", "/tmp/no-such-settings.json"], input=ask, capture_output=True, text=True, check=True).stdout
+          tools = [{"name": t["name"], "description": t["description"]} for t in json.loads(out)["result"]["tools"]]
+          assert len(tools) >= 20, tools
+          with open("crates/caelbit-mcp/bundle/manifest.json", encoding="utf-8") as f:
+              manifest = json.load(f)
+          manifest["version"] = ver
+          manifest["tools"] = tools
+          manifest["server"]["entry_point"] = "server/caelbit-claude"
+          manifest["server"]["mcp_config"]["command"] = "${__dirname}/server/caelbit-claude"
+          manifest["compatibility"]["platforms"] = ["linux"]
+          with open("dist/bundle/manifest.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, indent=2, ensure_ascii=False)
+          PY
+          cp app/icons/icon.png dist/bundle/icon.png
+          cp "$HELPER" dist/bundle/server/caelbit-claude
+          chmod +x dist/bundle/server/caelbit-claude
+          "$MCPB" validate dist/bundle/manifest.json
+          "$MCPB" pack dist/bundle dist/pkg/CaelBit-for-Claude.mcpb
+          rm -rf dist/bundle
+
+          tar -C dist/pkg -czf "dist/${{ matrix.artifact }}" .
+          rm -rf dist/pkg
+
+          (
+            cd dist
+            sha256sum "${{ matrix.artifact }}" > "${{ matrix.artifact }}.sha256"
+            cat "${{ matrix.artifact }}.sha256"
+          )
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: dist/${{ matrix.artifact }}
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: dist-linux-${{ matrix.name }}
+          path: dist/*
+
+  release:
+    needs: [build-windows, build-linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          name: CaelBit ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
+          draft: ${{ github.ref_type != 'tag' }}
+          generate_release_notes: true
+          files: |
+            dist/caelbit-windows-x64.zip
+            dist/caelbit-windows-x64.zip.sha256
+            dist/caelbit-windows-arm64.zip
+            dist/caelbit-windows-arm64.zip.sha256
+            dist/caelbit-linux-x64.tar.gz
+            dist/caelbit-linux-x64.tar.gz.sha256
+            dist/caelbit-linux-arm64.tar.gz
+            dist/caelbit-linux-arm64.tar.gz.sha256

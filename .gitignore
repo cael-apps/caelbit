@@ -1,0 +1,6 @@
+/target
+__pycache__/
+/app/gen/schemas
+node_modules/
+/dist
+/.cargo/config.toml

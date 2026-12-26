@@ -1,0 +1,323 @@
+[
+  {
+    "blocks": [
+      {
+        "kind": "heading",
+        "level": 1,
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Crimson Desert 1.04"
+          }
+        ]
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Start the game and load a save, then open this table."
+          }
+        ]
+      },
+      {
+        "items": [
+          [
+            {
+              "kind": "para",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "Turn "
+                },
+                {
+                  "kind": "strong",
+                  "spans": [
+                    {
+                      "kind": "text",
+                      "text": "Crimson"
+                    }
+                  ]
+                },
+                {
+                  "kind": "text",
+                  "text": " on: it finds the game."
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "kind": "para",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "Change a value in the "
+                },
+                {
+                  "kind": "strong",
+                  "spans": [
+                    {
+                      "kind": "text",
+                      "text": "Table"
+                    }
+                  ]
+                },
+                {
+                  "kind": "text",
+                  "text": " tab."
+                }
+              ]
+            }
+          ]
+        ],
+        "kind": "list",
+        "ordered": true,
+        "start": 1
+      }
+    ],
+    "file": "crimson-1.04.md",
+    "md": "# Crimson Desert 1.04\n\nStart the game and load a save, then open this table.\n\n1. Turn **Crimson** on: it finds the game.\n2. Change a value in the **Table** tab.\n"
+  },
+  {
+    "blocks": [
+      {
+        "kind": "heading",
+        "level": 1,
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Healing"
+          }
+        ]
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "A "
+          },
+          {
+            "kind": "strong",
+            "spans": [
+              {
+                "kind": "text",
+                "text": "button"
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "text": " that heals the party, and a "
+          },
+          {
+            "kind": "em",
+            "spans": [
+              {
+                "kind": "text",
+                "text": "switch"
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "text": " that stops its health from dropping."
+          }
+        ]
+      },
+      {
+        "kind": "heading",
+        "level": 2,
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Before you use it"
+          }
+        ]
+      },
+      {
+        "items": [
+          [
+            {
+              "kind": "para",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "Load a save first."
+                }
+              ]
+            }
+          ],
+          [
+            {
+              "kind": "para",
+              "spans": [
+                {
+                  "kind": "text",
+                  "text": "The "
+                },
+                {
+                  "kind": "strong",
+                  "spans": [
+                    {
+                      "kind": "text",
+                      "text": "Crimson"
+                    }
+                  ]
+                },
+                {
+                  "kind": "text",
+                  "text": " extension has to be on:"
+                }
+              ]
+            },
+            {
+              "items": [
+                [
+                  {
+                    "kind": "para",
+                    "spans": [
+                      {
+                        "kind": "text",
+                        "text": "Open the "
+                      },
+                      {
+                        "kind": "em",
+                        "spans": [
+                          {
+                            "kind": "text",
+                            "text": "Extensions"
+                          }
+                        ]
+                      },
+                      {
+                        "kind": "text",
+                        "text": " tab."
+                      }
+                    ]
+                  }
+                ],
+                [
+                  {
+                    "kind": "para",
+                    "spans": [
+                      {
+                        "kind": "text",
+                        "text": "Turn it on."
+                      }
+                    ]
+                  }
+                ]
+              ],
+              "kind": "list",
+              "ordered": true,
+              "start": 1
+            }
+          ]
+        ],
+        "kind": "list",
+        "ordered": false,
+        "start": 1
+      },
+      {
+        "kind": "heading",
+        "level": 3,
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Party can't lose health"
+          }
+        ]
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "Holds every character's "
+          },
+          {
+            "kind": "code",
+            "text": "Damage taken"
+          },
+          {
+            "kind": "text",
+            "text": " at 0."
+          },
+          {
+            "kind": "break"
+          },
+          {
+            "kind": "text",
+            "text": "One hit bigger than all of a character's health can still knock them down."
+          }
+        ]
+      },
+      {
+        "blocks": [
+          {
+            "kind": "para",
+            "spans": [
+              {
+                "kind": "text",
+                "text": "Save the game before you try it."
+              }
+            ]
+          }
+        ],
+        "kind": "quote"
+      },
+      {
+        "kind": "code",
+        "text": "heal_party()\n  // two spaces in"
+      },
+      {
+        "kind": "rule"
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "More about how the game counts damage: "
+          },
+          {
+            "address": "https://example.com/crimson/damage?a=1&b=2",
+            "kind": "link",
+            "spans": [
+              {
+                "kind": "text",
+                "text": "the game's wiki"
+              }
+            ]
+          },
+          {
+            "kind": "text",
+            "text": "."
+          }
+        ]
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "![a picture](https://example.com/shot.png) and <b>HTML</b> stay as they are written."
+          }
+        ]
+      },
+      {
+        "kind": "para",
+        "spans": [
+          {
+            "kind": "text",
+            "text": "<script>alert(\"no\")</script>"
+          }
+        ]
+      }
+    ],
+    "file": "docs/healing.md",
+    "md": "# Healing\n\nA **button** that heals the party, and a *switch* that stops its health from dropping.\n\n## Before you use it\n\n- Load a save first.\n- The **Crimson** extension has to be on:\n  1. Open the *Extensions* tab.\n  2. Turn it on.\n\n### Party can't lose health\n\nHolds every character's `Damage taken` at 0.  \nOne hit bigger than all of a character's health can still knock them down.\n\n> Save the game before you try it.\n\n```\nheal_party()\n  // two spaces in\n```\n\n---\n\nMore about how the game counts damage: [the game's wiki](https://example.com/crimson/damage?a=1&b=2).\n\n![a picture](https://example.com/shot.png) and <b>HTML</b> stay as they are written.\n\n<script>alert(\"no\")</script>\n"
+  }
+]

@@ -1,0 +1,43 @@
+[package]
+name = "caelbit-core"
+description = "Memory scanning, tables, pointer scanning and scripting for the CaelBit memory editor"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+rayon = "1"
+memchr = "2"
+roxmltree = "0.20"
+rhai = { version = "1.27", features = ["sync"] }
+tempfile = "3"
+# One-file tables: an ordinary zip, read and written in pure Rust (no C code, so it builds the same
+# for Linux and for both Windows targets). Only the usual kind of packing (deflate) is switched on.
+zip = { version = "9", default-features = false, features = ["deflate-flate2"] }
+flate2 = "1.1"
+# Readmes: Markdown is read into pieces here, and the window draws only those pieces. Without the
+# crate's own HTML writer and its command-line program, which CaelBit doesn't use.
+pulldown-cmark = { version = "0.13", default-features = false }
+
+[dev-dependencies]
+serde_json = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Memory",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# A small stand-in "game" used by the integration tests.
+[[bin]]
+name = "testtarget"
+path = "src/bin/testtarget.rs"

@@ -1,0 +1,10 @@
+{
+  "name": "caelbit-mcp-interop",
+  "private": true,
+  "description": "Checks CaelBit's Claude connection with the official MCP client libraries",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/sdk": "^1.0.0"
+  }
+}

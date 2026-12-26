@@ -1,0 +1,2207 @@
+(() => {
+  "use strict";
+
+  const CANONICAL_PREFS_TRAILING = [
+    "behavior",
+    "performance",
+    "security",
+    "print",
+    "export",
+    "windows",
+    "desktop",
+  ];
+
+  let activeModalEl = null;
+  let activeModalKeyHandler = null;
+  let modalReturnFocus = null;
+  const modalStack = [];
+  let announceTimer = 0;
+  let toastTimer = 0;
+  const inertHiddenMarked = new WeakSet();
+
+  // AppDialog state
+  let activeAppDialogId = 0;
+  let activeAppDialogCancelId = "cancel";
+  let activeAppDialogOnResponse = null;
+  let activeAppDialogSpec = null;
+  const pendingAppNotices = [];
+
+  // Prefs state
+  let prefsState = null;
+
+  // About state
+  let aboutState = null;
+  const UPDATE_UI_COOLDOWN_MAX_SECS = 30;
+  let updateCheckInFlight = false;
+  let updateCooldownUntil = 0;
+  let updateCooldownTimer = 0;
+  let lastUpdateResult = null;
+
+  // Palette state
+  let paletteState = null;
+
+  // Tab bar drag cleanup
+  let cleanupTabDrag = null;
+  let suppressTabClickUntil = 0;
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function safeInt(val, fallback = 0) {
+    const n = Math.trunc(Number(val));
+    return Number.isFinite(n) ? n : fallback;
+  }
+
+  function isSafeExternalUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    return /^https?:\/\//i.test(trimmed) || /^mailto:/i.test(trimmed);
+  }
+
+  function isSafeIconUrl(url) {
+    if (typeof url !== "string") return false;
+    const trimmed = url.trim();
+    if (!trimmed) return false;
+    if (trimmed.startsWith("/") && !trimmed.startsWith("//")) return true;
+    return (
+      /^(https?:|cael:|caelapp:)/i.test(trimmed) ||
+      /^data:image\/(png|jpeg|webp);base64,/i.test(trimmed)
+    );
+  }
+
+  function prefersReducedMotion() {
+    return (
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    );
+  }
+
+  function ensureElement(id, createFn, parentSelector) {
+    let el = document.getElementById(id);
+    if (el) return el;
+    el = createFn();
+    el.id = id;
+    const parent =
+      (parentSelector ? document.querySelector(parentSelector) : null) ||
+      document.getElementById("app-root") ||
+      document.body;
+    if (parent) parent.appendChild(el);
+    return el;
+  }
+
+  function announce(message) {
+    if (!message) return;
+    const el = ensureElement("sr-announcer", () => {
+      const div = document.createElement("div");
+      div.className = "sr-only";
+      div.setAttribute("role", "status");
+      div.setAttribute("aria-live", "polite");
+      div.setAttribute("aria-atomic", "true");
+      return div;
+    });
+    if (!el) return;
+    if (announceTimer) {
+      clearTimeout(announceTimer);
+      announceTimer = 0;
+    }
+    el.textContent = "";
+    announceTimer = setTimeout(() => {
+      announceTimer = 0;
+      el.textContent = String(message);
+    }, 30);
+  }
+
+  function safeFocusFallback(fallback) {
+    if (fallback && fallback instanceof HTMLElement && fallback.isConnected) {
+      return fallback;
+    }
+    if (typeof fallback === "string") {
+      const bySel = document.querySelector(fallback);
+      if (bySel instanceof HTMLElement) return bySel;
+    }
+    return (
+      document.querySelector('[role="main"]') ||
+      document.getElementById("main-content") ||
+      document.getElementById("reader-pane") ||
+      document.getElementById("empty-state") ||
+      document.body
+    );
+  }
+
+  function restoreFocusTarget(target, fallback) {
+    const resolved =
+      target && target instanceof HTMLElement && target.isConnected && target !== document.body
+        ? target
+        : safeFocusFallback(fallback);
+    if (resolved && typeof resolved.focus === "function") {
+      resolved.focus({ preventScroll: true });
+    }
+  }
+
+  function getFocusableElements(root) {
+    if (!root) return [];
+    const selector =
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    return Array.from(root.querySelectorAll(selector)).filter((el) => {
+      if (el.closest(".hidden")) return false;
+      return el.getClientRects().length > 0;
+    });
+  }
+
+  function collectOpenModals(opts = {}) {
+    const set = new Set();
+    if (Array.isArray(opts.modalIds)) {
+      opts.modalIds.forEach((id) => {
+        const el = document.getElementById(id);
+        if (el && !el.classList.contains("hidden")) set.add(el);
+      });
+    }
+    const sel = opts.modalSelector || '[aria-modal="true"]';
+    document.querySelectorAll(sel).forEach((el) => {
+      if (!el.classList.contains("hidden")) set.add(el);
+    });
+    if (activeModalEl && !activeModalEl.classList.contains("hidden") && !set.has(activeModalEl)) {
+      set.add(activeModalEl);
+    }
+    return Array.from(set);
+  }
+
+  function setNodeInertState(el, inert) {
+    if (!el || !(el instanceof HTMLElement)) return;
+    if (inert) {
+      el.inert = true;
+      if (!el.hasAttribute("aria-hidden")) {
+        el.setAttribute("aria-hidden", "true");
+        inertHiddenMarked.add(el);
+      }
+    } else {
+      el.inert = false;
+      if (inertHiddenMarked.has(el)) {
+        el.removeAttribute("aria-hidden");
+        inertHiddenMarked.delete(el);
+      }
+    }
+  }
+
+  function isAnnouncerElement(el) {
+    return (
+      el.id === "sr-announcer" || (el.hasAttribute("aria-live") && el.classList.contains("sr-only"))
+    );
+  }
+
+  function syncModalBackgroundInert(opts = {}) {
+    const rootEl =
+      opts.rootEl instanceof HTMLElement
+        ? opts.rootEl
+        : (opts.rootSelector ? document.querySelector(opts.rootSelector) : null) ||
+          document.getElementById("app-root") ||
+          document.body;
+    const openModals = collectOpenModals(opts);
+    const topModal =
+      activeModalEl && !activeModalEl.classList.contains("hidden")
+        ? activeModalEl
+        : openModals.length > 0
+          ? openModals[openModals.length - 1]
+          : null;
+    const anyModalOpen = Boolean(topModal);
+
+    if (rootEl) {
+      Array.from(rootEl.children).forEach((child) => {
+        if (!(child instanceof HTMLElement)) return;
+        if (isAnnouncerElement(child)) return;
+        if (openModals.includes(child)) {
+          setNodeInertState(child, anyModalOpen && child !== topModal);
+          return;
+        }
+        if (topModal && child.contains(topModal)) {
+          setNodeInertState(child, false);
+          let cur = topModal;
+          while (cur && cur !== child && cur.parentElement) {
+            const parent = cur.parentElement;
+            Array.from(parent.children).forEach((sib) => {
+              if (!(sib instanceof HTMLElement)) return;
+              if (sib === cur || isAnnouncerElement(sib)) return;
+              if (openModals.includes(sib)) {
+                setNodeInertState(sib, sib !== topModal);
+              } else {
+                setNodeInertState(sib, anyModalOpen);
+              }
+            });
+            cur = parent;
+          }
+          return;
+        }
+        setNodeInertState(child, anyModalOpen);
+      });
+    }
+
+    if (rootEl && rootEl !== document.body && document.body) {
+      Array.from(document.body.children).forEach((child) => {
+        if (!(child instanceof HTMLElement)) return;
+        if (child === rootEl || child.contains(rootEl) || isAnnouncerElement(child)) return;
+        if (openModals.includes(child)) {
+          setNodeInertState(child, anyModalOpen && child !== topModal);
+        } else if (topModal && child.contains(topModal)) {
+          setNodeInertState(child, false);
+        } else {
+          setNodeInertState(child, anyModalOpen);
+        }
+      });
+    }
+
+    openModals.forEach((m) => {
+      setNodeInertState(m, anyModalOpen && m !== topModal);
+    });
+  }
+
+  function activateModal(modalEl, initialFocusSelector, opts = {}) {
+    if (!modalEl) return;
+    if (
+      !opts.preserveReturnFocus &&
+      !activeModalEl &&
+      document.activeElement instanceof HTMLElement &&
+      document.activeElement !== document.body
+    ) {
+      modalReturnFocus = document.activeElement;
+    }
+    if (activeModalKeyHandler) {
+      document.removeEventListener("keydown", activeModalKeyHandler, true);
+      activeModalKeyHandler = null;
+    }
+    const existingIdx = modalStack.indexOf(modalEl);
+    if (existingIdx >= 0) modalStack.splice(existingIdx, 1);
+    modalStack.push(modalEl);
+    activeModalEl = modalEl;
+    syncModalBackgroundInert(opts);
+
+    activeModalKeyHandler = (e) => {
+      if (!activeModalEl || activeModalEl.classList.contains("hidden")) return;
+      if (e.key === "Escape" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (activeModalEl.id === "app-dialog-modal") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAppDialog(activeAppDialogCancelId);
+          return;
+        }
+        if (activeModalEl.id === "palette-modal") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeCommandPalette(true);
+          return;
+        }
+        if (activeModalEl.id === "prefs-modal") {
+          e.preventDefault();
+          e.stopPropagation();
+          closePrefsModal(true);
+          return;
+        }
+        if (activeModalEl.id === "about-modal") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeAboutModal(true);
+          return;
+        }
+        if (typeof opts.onEscape === "function") {
+          e.preventDefault();
+          e.stopPropagation();
+          opts.onEscape(e);
+          return;
+        }
+      }
+      if (e.key !== "Tab") return;
+      const focusables = getFocusableElements(activeModalEl);
+      if (focusables.length === 0) {
+        e.preventDefault();
+        return;
+      }
+      const first = focusables[0];
+      const last = focusables[focusables.length - 1];
+      const cur = document.activeElement;
+      if (!activeModalEl.contains(cur)) {
+        e.preventDefault();
+        first.focus();
+        return;
+      }
+      if (e.shiftKey && cur === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && cur === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener("keydown", activeModalKeyHandler, true);
+
+    requestAnimationFrame(() => {
+      if (!activeModalEl || activeModalEl !== modalEl || modalEl.classList.contains("hidden")) {
+        return;
+      }
+      const preferred = initialFocusSelector ? modalEl.querySelector(initialFocusSelector) : null;
+      const target = preferred || getFocusableElements(modalEl)[0];
+      if (target && typeof target.focus === "function") {
+        target.focus();
+      } else {
+        modalEl.setAttribute("tabindex", "-1");
+        modalEl.focus();
+      }
+    });
+  }
+
+  function deactivateModal(modalEl, restoreFocus = true, opts = {}) {
+    const stackIdx = modalStack.indexOf(modalEl);
+    if (stackIdx >= 0) modalStack.splice(stackIdx, 1);
+    for (let i = modalStack.length - 1; i >= 0; i--) {
+      const m = modalStack[i];
+      if (!m || !m.isConnected || m.classList.contains("hidden")) {
+        modalStack.splice(i, 1);
+      }
+    }
+    if (activeModalEl === modalEl) {
+      if (activeModalKeyHandler) {
+        document.removeEventListener("keydown", activeModalKeyHandler, true);
+        activeModalKeyHandler = null;
+      }
+      activeModalEl = null;
+    }
+    const openModals = collectOpenModals(opts);
+    const nextModal =
+      modalStack.length > 0
+        ? modalStack[modalStack.length - 1]
+        : openModals.length > 0
+          ? openModals[openModals.length - 1]
+          : null;
+    if (nextModal) {
+      activateModal(nextModal, null, {
+        ...opts,
+        preserveReturnFocus: true,
+      });
+      return;
+    }
+    syncModalBackgroundInert(opts);
+    if (modalReturnFocus) {
+      const target = modalReturnFocus;
+      modalReturnFocus = null;
+      if (restoreFocus) {
+        restoreFocusTarget(target, opts.fallbackFocus);
+      }
+    }
+  }
+
+  function postIpcFallback(action, payload) {
+    if (window.ipc && typeof window.ipc.postMessage === "function") {
+      window.ipc.postMessage(JSON.stringify({ action, ...payload }));
+    }
+  }
+
+  // --- App Dialog ---
+  function closeAppDialog(choice) {
+    const modal = document.getElementById("app-dialog-modal");
+    const id = activeAppDialogId;
+    const spec = activeAppDialogSpec;
+    const onResponse = activeAppDialogOnResponse;
+    const resolvedChoice = choice !== undefined ? String(choice) : activeAppDialogCancelId;
+    activeAppDialogId = 0;
+    activeAppDialogOnResponse = null;
+    activeAppDialogSpec = null;
+
+    if (modal && !modal.classList.contains("hidden")) {
+      modal.classList.add("hidden");
+      modal.innerHTML = "";
+      deactivateModal(modal, true);
+    }
+    if (typeof onResponse === "function") {
+      onResponse(resolvedChoice, spec);
+    } else if (id > 0) {
+      postIpcFallback("dialog_response", { id, choice: resolvedChoice });
+    }
+    if (pendingAppNotices.length > 0) {
+      setTimeout(() => {
+        const curModal = document.getElementById("app-dialog-modal");
+        if (
+          activeAppDialogId === 0 &&
+          curModal &&
+          curModal.classList.contains("hidden") &&
+          pendingAppNotices.length > 0
+        ) {
+          const next = pendingAppNotices.shift();
+          if (next) openAppDialog(next.spec, next.onResponse);
+        }
+      }, 80);
+    }
+  }
+
+  function openAppDialog(spec, onResponse) {
+    if (!spec || typeof spec !== "object") return;
+    const modal = ensureElement("app-dialog-modal", () => {
+      const div = document.createElement("div");
+      div.className = "cael-modal-backdrop hidden";
+      div.setAttribute("aria-modal", "true");
+      div.setAttribute("role", "dialog");
+      div.setAttribute("aria-labelledby", "app-dialog-title");
+      return div;
+    });
+    const incomingId = Math.max(0, safeInt(spec.id, 0));
+    if (incomingId === 0 && activeAppDialogId > 0 && !modal.classList.contains("hidden")) {
+      if (pendingAppNotices.length < 8) {
+        pendingAppNotices.push({ spec, onResponse });
+      }
+      return;
+    }
+
+    const level =
+      spec.level === "error" || spec.level === "warning" || spec.level === "info"
+        ? spec.level
+        : "info";
+    const iconSvg =
+      level === "error"
+        ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2.343 13.657A8 8 0 1 1 13.658 2.343 8 8 0 0 1 2.343 13.657ZM6.03 4.97a.751.751 0 0 0-1.042.018.751.751 0 0 0-.018 1.042L6.94 8 4.97 9.97a.749.749 0 0 0 .326 1.275.749.749 0 0 0 .734-.215L8 9.06l1.97 1.97a.749.749 0 0 0 1.275-.326.749.749 0 0 0-.215-.734L9.06 8l1.97-1.97a.749.749 0 0 0-.326-1.275.749.749 0 0 0-.734.215L8 6.94Z"/></svg>'
+        : level === "warning"
+          ? '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>'
+          : '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>';
+
+    const rawButtons =
+      Array.isArray(spec.buttons) && spec.buttons.length > 0
+        ? spec.buttons
+        : [{ id: "ok", label: "Close", variant: "primary" }];
+    const defaultFocusId = String(spec.default_focus_id || rawButtons[0].id || "ok");
+    activeAppDialogId = incomingId;
+    activeAppDialogCancelId = String(spec.cancel_id || "cancel");
+    activeAppDialogOnResponse = typeof onResponse === "function" ? onResponse : null;
+    activeAppDialogSpec = spec;
+
+    const buttonsHtml = rawButtons
+      .map((btn) => {
+        const choiceId = String(btn.id || "ok");
+        const label = String(btn.label || "Close");
+        const cls =
+          btn.variant === "primary"
+            ? "about-btn about-btn-primary"
+            : btn.variant === "danger"
+              ? "about-btn cael-btn-danger"
+              : "about-btn";
+        const idAttr = choiceId === defaultFocusId ? ' id="app-dialog-default-btn"' : "";
+        return `<button class="${cls}"${idAttr} type="button" data-dialog-choice="${escapeHtml(choiceId)}">${escapeHtml(label)}</button>`;
+      })
+      .join("");
+
+    const detailText = typeof spec.detail === "string" && spec.detail.length > 0 ? spec.detail : "";
+    const detailHtml = detailText
+      ? `<div class="cael-dialog-detail app-dialog-detail" tabindex="0">${escapeHtml(detailText)}</div>`
+      : "";
+
+    modal.classList.add("cael-modal-backdrop");
+    modal.setAttribute("role", level === "error" || level === "warning" ? "alertdialog" : "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "app-dialog-title");
+    modal.setAttribute("aria-describedby", "app-dialog-message");
+    modal.innerHTML = `
+      <div class="cael-modal-card app-dialog-card">
+        <div class="app-dialog-header">
+          <div class="app-dialog-title-wrap">
+            <span class="app-dialog-icon level-${level}" aria-hidden="true">${iconSvg}</span>
+            <h2 id="app-dialog-title">${escapeHtml(spec.title || "Notice")}</h2>
+          </div>
+          <button class="tb-btn" id="app-dialog-close" type="button" title="Close (Esc)" aria-label="Close dialog">✕</button>
+        </div>
+        <p class="app-dialog-message" id="app-dialog-message">${escapeHtml(spec.message || "")}</p>
+        ${detailHtml}
+        <div class="app-dialog-actions">${buttonsHtml}</div>
+      </div>
+    `;
+    modal.classList.remove("hidden");
+    modal.onclick = (e) => {
+      if (e.target === modal) closeAppDialog(activeAppDialogCancelId);
+    };
+    modal.querySelector("#app-dialog-close")?.addEventListener("click", () => {
+      closeAppDialog(activeAppDialogCancelId);
+    });
+    modal.querySelectorAll("[data-dialog-choice]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const choice = btn.getAttribute("data-dialog-choice") || activeAppDialogCancelId;
+        closeAppDialog(choice);
+      });
+    });
+    activateModal(modal, "#app-dialog-default-btn");
+  }
+
+  // --- Preferences Modal ---
+  function orderPrefsCategories(categories) {
+    if (!Array.isArray(categories)) return [];
+    const list = categories.filter((c) => c && typeof c.id === "string");
+    const byId = new Map();
+    list.forEach((c) => {
+      byId.set(c.id, c);
+    });
+    const ordered = [];
+    const used = new Set();
+    const pushIfPresent = (id) => {
+      if (byId.has(id) && !used.has(id)) {
+        used.add(id);
+        ordered.push(byId.get(id));
+      }
+    };
+    pushIfPresent("appearance");
+    list.forEach((c) => {
+      if (c.id !== "appearance" && !CANONICAL_PREFS_TRAILING.includes(c.id) && !used.has(c.id)) {
+        used.add(c.id);
+        ordered.push(c);
+      }
+    });
+    CANONICAL_PREFS_TRAILING.forEach((id) => {
+      pushIfPresent(id);
+    });
+    return ordered;
+  }
+
+  function capturePrefsFocusSelector(modal) {
+    const active = document.activeElement;
+    if (!(active instanceof HTMLElement) || !modal.contains(active)) return null;
+    if (active.id) return `#${CSS.escape(active.id)}`;
+    const tabAttr = active.getAttribute("data-prefs-tab");
+    if (tabAttr) return `[data-prefs-tab="${CSS.escape(tabAttr)}"]`;
+    for (const attr of Array.from(active.attributes)) {
+      if (attr.name.startsWith("data-pref-") && attr.value) {
+        return `[${attr.name}="${CSS.escape(attr.value)}"]`;
+      }
+    }
+    return null;
+  }
+
+  function closePrefsModal(restoreFocus = true) {
+    const modal = document.getElementById("prefs-modal");
+    const onClose = prefsState?.onClose;
+    prefsState = null;
+    if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
+    modal.classList.add("hidden");
+    modal.innerHTML = "";
+    if (wasOpen) deactivateModal(modal, restoreFocus);
+    if (typeof onClose === "function") onClose();
+  }
+
+  function renderPrefsModal(isInitialOpen) {
+    if (!prefsState) return;
+    const modal = ensureElement("prefs-modal", () => {
+      const div = document.createElement("div");
+      div.className = "cael-modal-backdrop hidden";
+      div.setAttribute("aria-modal", "true");
+      div.setAttribute("role", "dialog");
+      div.setAttribute("aria-labelledby", "prefs-modal-title");
+      return div;
+    });
+    const restoreSelector = isInitialOpen ? null : capturePrefsFocusSelector(modal);
+    const categories = prefsState.categories;
+    if (categories.length === 0) return;
+    if (!categories.some((c) => c.id === prefsState.activeTab)) {
+      prefsState.activeTab = categories[0].id;
+    }
+
+    const activeCat = categories.find((c) => c.id === prefsState.activeTab) || categories[0];
+    const navHtml = categories
+      .map((c) => {
+        const isCur = c.id === activeCat.id;
+        return `<button class="prefs-nav-btn ${isCur ? "active cael-active" : ""}" data-prefs-tab="${escapeHtml(c.id)}" type="button" ${isCur ? 'aria-current="page"' : ""}>${escapeHtml(c.label || c.id)}</button>`;
+      })
+      .join("");
+
+    modal.classList.add("cael-modal-backdrop");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "prefs-modal-title");
+    modal.innerHTML = `
+      <div class="cael-modal-card prefs-card">
+        <div class="prefs-header">
+          <h2 id="prefs-modal-title">${escapeHtml(prefsState.title || "Preferences")}</h2>
+          <button class="tb-btn" id="prefs-close" title="Close (Esc)" aria-label="Close preferences" type="button">✕</button>
+        </div>
+        <div class="prefs-body">
+          <nav class="prefs-nav" aria-label="Preference sections">${navHtml}</nav>
+          <div class="prefs-panel" id="prefs-panel"></div>
+        </div>
+      </div>
+    `;
+    modal.classList.remove("hidden");
+
+    const panel = modal.querySelector("#prefs-panel");
+    const ctx = {
+      activeTab: activeCat.id,
+      setActiveTab: (id) => {
+        if (!prefsState) return;
+        prefsState.activeTab = id;
+        renderPrefsModal(false);
+      },
+      rerender: () => {
+        renderPrefsModal(false);
+      },
+      close: (restore = true) => closePrefsModal(restore),
+    };
+
+    if (panel) {
+      if (typeof activeCat.render === "function") {
+        const out = activeCat.render(panel, ctx);
+        if (typeof out === "string") {
+          panel.innerHTML = out;
+        }
+      } else if (typeof activeCat.html === "string") {
+        panel.innerHTML = activeCat.html;
+      }
+      if (typeof activeCat.onMount === "function") {
+        activeCat.onMount(panel, ctx);
+      } else if (typeof activeCat.onBind === "function") {
+        activeCat.onBind(panel, ctx);
+      }
+    }
+
+    modal.onclick = (e) => {
+      if (e.target === modal) closePrefsModal(true);
+    };
+    modal.querySelector("#prefs-close")?.addEventListener("click", () => closePrefsModal(true));
+
+    const navButtons = Array.from(modal.querySelectorAll("[data-prefs-tab]"));
+    navButtons.forEach((btn, idx) => {
+      btn.addEventListener("click", () => {
+        if (!prefsState) return;
+        prefsState.activeTab = btn.getAttribute("data-prefs-tab") || categories[0].id;
+        renderPrefsModal(false);
+      });
+      btn.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          navButtons[(idx + 1) % navButtons.length]?.focus();
+        } else if (e.key === "ArrowUp") {
+          e.preventDefault();
+          navButtons[(idx - 1 + navButtons.length) % navButtons.length]?.focus();
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          navButtons[0]?.focus();
+        } else if (e.key === "End") {
+          e.preventDefault();
+          navButtons[navButtons.length - 1]?.focus();
+        }
+      });
+    });
+
+    if (isInitialOpen) {
+      activateModal(modal, "#prefs-close");
+    } else if (restoreSelector) {
+      const target = modal.querySelector(restoreSelector);
+      if (target && !target.disabled && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function openPrefsModal(opts = {}) {
+    const categories = orderPrefsCategories(opts.categories || []);
+    const activeTab = opts.activeTab || (categories[0] ? categories[0].id : "appearance");
+    prefsState = {
+      title: opts.title || "Preferences",
+      categories,
+      activeTab,
+      onClose: opts.onClose,
+    };
+    renderPrefsModal(true);
+  }
+
+  // --- About Modal ---
+  function stopUpdateCooldownTimer() {
+    if (updateCooldownTimer) {
+      clearInterval(updateCooldownTimer);
+      updateCooldownTimer = 0;
+    }
+  }
+
+  function syncUpdateButtonState(modal) {
+    if (!modal) return;
+    const btn = modal.querySelector("#btn-check-updates");
+    if (!btn) return;
+    if (updateCheckInFlight) {
+      stopUpdateCooldownTimer();
+      btn.disabled = true;
+      btn.textContent = "Checking…";
+      return;
+    }
+    const remMs = updateCooldownUntil - Date.now();
+    if (remMs > 0) {
+      const remSecs = Math.ceil(remMs / 1000);
+      btn.disabled = true;
+      btn.textContent = `Checked (wait ${remSecs}s)`;
+      if (!updateCooldownTimer) {
+        updateCooldownTimer = setInterval(() => {
+          const openModal = document.getElementById("about-modal");
+          if (!openModal || openModal.classList.contains("hidden")) {
+            stopUpdateCooldownTimer();
+            return;
+          }
+          syncUpdateButtonState(openModal);
+        }, 1000);
+      }
+      return;
+    }
+    stopUpdateCooldownTimer();
+    btn.disabled = false;
+    btn.textContent = "Check for Updates…";
+  }
+
+  function renderUpdateStatus(modal, res) {
+    const statusBox = modal.querySelector("#about-update-status");
+    if (!statusBox || !res) return;
+
+    const statusClass =
+      res.status === "update_available"
+        ? "about-update-status status-available"
+        : res.status === "error"
+          ? "about-update-status status-error"
+          : "about-update-status";
+    statusBox.className = statusClass;
+
+    if (res.status === "update_available" && isSafeExternalUrl(res.release_url)) {
+      const relUrl = res.release_url.trim();
+      statusBox.innerHTML = `
+        <span>${escapeHtml(res.message || "Update available.")}</span>
+        <div><button class="about-btn about-btn-primary" id="btn-open-release" type="button">View Release on GitHub</button></div>
+      `;
+      statusBox.querySelector("#btn-open-release")?.addEventListener("click", () => {
+        if (aboutState && typeof aboutState.onOpenUrl === "function") {
+          aboutState.onOpenUrl(relUrl);
+        } else {
+          postIpcFallback("open_external", { url: relUrl });
+        }
+      });
+    } else {
+      statusBox.textContent = res.message || "Update check finished.";
+    }
+  }
+
+  function closeAboutModal(restoreFocus = true) {
+    stopUpdateCooldownTimer();
+    const modal = document.getElementById("about-modal");
+    const onClose = aboutState?.onClose;
+    aboutState = null;
+    if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
+    modal.classList.add("hidden");
+    modal.innerHTML = "";
+    if (wasOpen) deactivateModal(modal, restoreFocus);
+    if (typeof onClose === "function") onClose();
+  }
+
+  function openAboutModal(opts = {}) {
+    const modal = ensureElement("about-modal", () => {
+      const div = document.createElement("div");
+      div.className = "cael-modal-backdrop hidden";
+      div.setAttribute("aria-modal", "true");
+      div.setAttribute("role", "dialog");
+      div.setAttribute("aria-labelledby", "about-modal-title");
+      return div;
+    });
+    aboutState = opts;
+    const OFFICIAL_MIT_LICENSE_URL = "https://opensource.org/license/mit";
+    const name = String(opts.name || "CaelApp");
+    const ver = String(opts.version || "0.1.0");
+    const desc = String(opts.description || "");
+    const repoUrl = isSafeExternalUrl(opts.repoUrl) ? opts.repoUrl.trim() : "";
+    const licenseUrl = isSafeExternalUrl(opts.licenseUrl)
+      ? opts.licenseUrl.trim()
+      : OFFICIAL_MIT_LICENSE_URL;
+    const iconUrl = isSafeIconUrl(opts.iconUrl) ? opts.iconUrl.trim() : "";
+    const hasUpdater = typeof opts.onCheckUpdates === "function";
+
+    const iconHtml = iconUrl ? `<img class="about-icon" src="${escapeHtml(iconUrl)}" alt="">` : "";
+    const updateBtnHtml = hasUpdater
+      ? '<button class="about-btn about-btn-primary" id="btn-check-updates" type="button">Check for Updates…</button>'
+      : "";
+    const repoBtnHtml = repoUrl
+      ? '<button class="about-btn" id="btn-about-repo" type="button">GitHub Repository</button>'
+      : "";
+    const licenseBtnHtml =
+      opts.showLicenseButton === true && licenseUrl
+        ? '<button class="about-btn" id="btn-about-license" type="button">License</button>'
+        : "";
+    const creditsHtml =
+      typeof opts.credits === "string" && opts.credits.trim().length > 0
+        ? escapeHtml(opts.credits)
+        : `<a class="about-license-link" id="link-about-license" href="${escapeHtml(licenseUrl)}">MIT License</a>`;
+
+    modal.classList.add("cael-modal-backdrop");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-labelledby", "about-modal-title");
+    modal.innerHTML = `
+      <div class="cael-modal-card about-card">
+        <div class="about-header">
+          <div class="about-title-row">
+            ${iconHtml}
+            <h2 class="about-title" id="about-modal-title">${escapeHtml(name)}</h2>
+            <span class="about-version">v${escapeHtml(ver)}</span>
+          </div>
+          <button class="tb-btn" id="about-close" type="button" title="Close (Esc)" aria-label="Close about dialog">✕</button>
+        </div>
+        ${desc ? `<p class="about-desc">${escapeHtml(desc)}</p>` : ""}
+        <div class="about-actions">
+          ${updateBtnHtml}
+          ${repoBtnHtml}
+          ${licenseBtnHtml}
+        </div>
+        <div class="about-update-status hidden" id="about-update-status" role="status" aria-atomic="true"></div>
+        <div class="about-credits">${creditsHtml}</div>
+      </div>
+    `;
+    modal.classList.remove("hidden");
+
+    const openUrl = (url) => {
+      if (!isSafeExternalUrl(url)) return;
+      if (typeof opts.onOpenUrl === "function") {
+        opts.onOpenUrl(url);
+      } else {
+        postIpcFallback("open_external", { url });
+      }
+    };
+
+    modal.onclick = (e) => {
+      if (e.target === modal) closeAboutModal(true);
+    };
+    modal.querySelector("#about-close")?.addEventListener("click", () => closeAboutModal(true));
+    modal.querySelector("#btn-about-repo")?.addEventListener("click", () => openUrl(repoUrl));
+    modal.querySelector("#btn-about-license")?.addEventListener("click", () => openUrl(licenseUrl));
+    modal.querySelector("#link-about-license")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openUrl(licenseUrl);
+    });
+    modal.querySelector("#btn-check-updates")?.addEventListener("click", () => {
+      if (updateCheckInFlight || Date.now() < updateCooldownUntil) return;
+      updateCheckInFlight = true;
+      syncUpdateButtonState(modal);
+      const statusBox = modal.querySelector("#about-update-status");
+      if (statusBox) {
+        statusBox.className = "about-update-status";
+        statusBox.textContent = "Checking GitHub Releases…";
+      }
+      opts.onCheckUpdates();
+    });
+
+    if (updateCheckInFlight) {
+      const statusBox = modal.querySelector("#about-update-status");
+      if (statusBox) {
+        statusBox.className = "about-update-status";
+        statusBox.textContent = "Checking GitHub Releases…";
+      }
+    } else if (lastUpdateResult) {
+      renderUpdateStatus(modal, lastUpdateResult);
+    }
+    syncUpdateButtonState(modal);
+
+    const canFocusUpdate = hasUpdater && !updateCheckInFlight && Date.now() >= updateCooldownUntil;
+    activateModal(modal, canFocusUpdate ? "#btn-check-updates" : "#about-close");
+  }
+
+  function setUpdateResult(res) {
+    if (res?.status !== "in_progress") {
+      updateCheckInFlight = false;
+    }
+    if (res && res.status !== "in_progress") {
+      lastUpdateResult = res;
+      if (res.status !== "not_configured") {
+        const uiSecs = Math.min(
+          UPDATE_UI_COOLDOWN_MAX_SECS,
+          Math.max(5, safeInt(res.retry_after_secs, UPDATE_UI_COOLDOWN_MAX_SECS)),
+        );
+        updateCooldownUntil = Date.now() + uiSecs * 1000;
+      }
+    }
+    const modal = document.getElementById("about-modal");
+    if (!modal || modal.classList.contains("hidden")) return;
+    if (res) {
+      renderUpdateStatus(modal, res);
+    }
+    syncUpdateButtonState(modal);
+  }
+
+  // --- Command Palette ---
+  function scorePaletteMatch(query, title, sub = "") {
+    if (!query) return 1;
+    const q = query.toLowerCase();
+    const t = String(title || "").toLowerCase();
+    const s = String(sub || "").toLowerCase();
+    if (t === q) return 1000;
+    if (t.startsWith(q)) return 800 - t.length;
+    if (t.includes(` ${q}`) || t.includes(`/${q}`) || t.includes(`-${q}`)) return 650 - t.length;
+    if (t.includes(q)) return 500 - t.indexOf(q);
+    if (s.includes(q)) return 320 - s.indexOf(q);
+    const hay = `${t} ${s}`;
+    let qi = 0;
+    let span = 0;
+    for (let i = 0; i < hay.length && qi < q.length; i++) {
+      if (hay[i] === q[qi]) {
+        qi++;
+      } else if (qi > 0) {
+        span++;
+      }
+    }
+    if (qi === q.length) {
+      return Math.max(10, 200 - span);
+    }
+    return 0;
+  }
+
+  function parsePaletteInput(rawQuery) {
+    const trimmed = String(rawQuery || "").trim();
+    if (trimmed.startsWith("#")) {
+      return { mode: "headings", query: trimmed.slice(1).trim() };
+    }
+    if (trimmed.startsWith("@")) {
+      return { mode: "themes", query: trimmed.slice(1).trim() };
+    }
+    if (trimmed.startsWith(">")) {
+      return { mode: "commands", query: trimmed.slice(1).trim() };
+    }
+    return { mode: "all", query: trimmed };
+  }
+
+  function closeCommandPalette(restoreFocus = true) {
+    const modal = document.getElementById("palette-modal");
+    paletteState = null;
+    if (!modal) return;
+    const wasOpen = !modal.classList.contains("hidden");
+    modal.classList.add("hidden");
+    modal.innerHTML = "";
+    if (wasOpen) deactivateModal(modal, restoreFocus);
+  }
+
+  function renderPaletteResults() {
+    const modal = document.getElementById("palette-modal");
+    if (!modal || modal.classList.contains("hidden") || !paletteState) return;
+    const input = modal.querySelector("#palette-input");
+    const list = modal.querySelector("#palette-list");
+    const status = modal.querySelector("#palette-status");
+    if (!input || !list) return;
+
+    const parsed = parsePaletteInput(input.value);
+    const provider = paletteState.provider;
+    let rawItems = [];
+    if (typeof provider === "function") {
+      rawItems = provider(parsed.query, parsed.mode) || [];
+    } else if (provider && typeof provider.getItems === "function") {
+      rawItems = provider.getItems(parsed.query, parsed.mode) || [];
+    } else if (Array.isArray(provider)) {
+      rawItems = provider;
+    }
+
+    let items = Array.isArray(rawItems) ? rawItems : [];
+    const preFiltered = Boolean(provider && typeof provider === "object" && provider.preFiltered);
+    if (!preFiltered) {
+      if (parsed.mode !== "all") {
+        items = items.filter((it) => !it.mode || it.mode === parsed.mode);
+      }
+      const scored = [];
+      items.forEach((it) => {
+        const score = scorePaletteMatch(parsed.query, it.title, it.sub);
+        if (score > 0) scored.push({ item: it, score });
+      });
+      if (parsed.query) {
+        scored.sort((a, b) => b.score - a.score);
+      }
+      items = scored.slice(0, 50).map((s) => s.item);
+    } else {
+      items = items.slice(0, 50);
+    }
+
+    paletteState.filtered = items;
+    if (paletteState.selectedIndex >= items.length) {
+      paletteState.selectedIndex = 0;
+    }
+
+    if (items.length === 0) {
+      list.innerHTML = '<div class="palette-empty">No matching results.</div>';
+      input.removeAttribute("aria-activedescendant");
+      if (status) status.textContent = "No matching results";
+      return;
+    }
+
+    list.innerHTML = items
+      .map((item, idx) => {
+        const selected = idx === paletteState.selectedIndex;
+        const badge = item.badge || "Cmd";
+        return `<button class="palette-item ${selected ? "selected cael-active" : ""}" id="pal-opt-${idx}" type="button" role="option" tabindex="-1" aria-selected="${selected ? "true" : "false"}" data-pal-idx="${idx}">
+          <span class="palette-item-main">
+            <span class="palette-badge">${escapeHtml(badge)}</span>
+            <span class="palette-title">${escapeHtml(item.title || "")}</span>
+          </span>
+          ${item.sub ? `<span class="palette-sub">${escapeHtml(item.sub)}</span>` : ""}
+        </button>`;
+      })
+      .join("");
+
+    const activeOpt = list.querySelector(`#pal-opt-${paletteState.selectedIndex}`);
+    if (activeOpt) {
+      input.setAttribute("aria-activedescendant", activeOpt.id);
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+    if (status) {
+      status.textContent = `${items.length} ${items.length === 1 ? "result" : "results"}`;
+    }
+
+    list.querySelectorAll(".palette-item").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        if (!paletteState) return;
+        const idx = Number(btn.getAttribute("data-pal-idx"));
+        const item = paletteState.filtered[idx];
+        if (!item) return;
+        const restore = item.restoreFocus !== false;
+        closeCommandPalette(restore);
+        if (typeof item.run === "function") {
+          item.run({ ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey });
+        }
+      });
+    });
+  }
+
+  function updatePaletteSelection(nextIdx) {
+    const modal = document.getElementById("palette-modal");
+    if (!modal || !paletteState || paletteState.filtered.length === 0) return;
+    const len = paletteState.filtered.length;
+    paletteState.selectedIndex = ((nextIdx % len) + len) % len;
+    const input = modal.querySelector("#palette-input");
+    const list = modal.querySelector("#palette-list");
+    if (!list) return;
+    list.querySelectorAll(".palette-item").forEach((el, idx) => {
+      const sel = idx === paletteState.selectedIndex;
+      el.classList.toggle("selected", sel);
+      el.classList.toggle("cael-active", sel);
+      el.setAttribute("aria-selected", sel ? "true" : "false");
+    });
+    const activeOpt = list.querySelector(`#pal-opt-${paletteState.selectedIndex}`);
+    if (activeOpt) {
+      input?.setAttribute("aria-activedescendant", activeOpt.id);
+      activeOpt.scrollIntoView({ block: "nearest" });
+    }
+  }
+
+  function openCommandPalette(provider, initialPrefix = "") {
+    const modal = ensureElement("palette-modal", () => {
+      const div = document.createElement("div");
+      div.className = "cael-modal-backdrop hidden";
+      div.setAttribute("aria-modal", "true");
+      div.setAttribute("role", "dialog");
+      div.setAttribute("aria-label", "Command Palette");
+      return div;
+    });
+    const placeholder =
+      (provider && typeof provider === "object" && provider.placeholder) ||
+      "Type to search commands, themes, or headings…";
+    const hints =
+      provider && typeof provider === "object" && Array.isArray(provider.hints)
+        ? provider.hints
+        : [
+            { prefix: ">", label: "commands" },
+            { prefix: "@", label: "themes" },
+            { prefix: "#", label: "headings" },
+          ];
+    const hintsHtml = hints
+      .map((h) => `<span><code>${escapeHtml(h.prefix)}</code> ${escapeHtml(h.label)}</span>`)
+      .join("");
+
+    paletteState = {
+      provider,
+      selectedIndex: 0,
+      filtered: [],
+    };
+
+    modal.classList.add("cael-modal-backdrop");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    modal.setAttribute("aria-label", "Command Palette");
+    modal.innerHTML = `
+      <div class="cael-modal-card palette-card">
+        <div class="palette-input-wrap">
+          <input id="palette-input" type="text" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(initialPrefix)}" autocomplete="off" spellcheck="false" role="combobox" aria-label="Command palette" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list">
+          <div class="palette-hint" aria-hidden="true">${hintsHtml}</div>
+        </div>
+        <div class="palette-list" id="palette-list" role="listbox" aria-label="Command palette results"></div>
+        <div class="sr-only" id="palette-status" role="status" aria-live="polite" aria-atomic="true"></div>
+      </div>
+    `;
+    modal.classList.remove("hidden");
+
+    modal.onclick = (e) => {
+      if (e.target === modal) closeCommandPalette(true);
+    };
+
+    const input = modal.querySelector("#palette-input");
+    input?.addEventListener("input", () => {
+      if (paletteState) paletteState.selectedIndex = 0;
+      renderPaletteResults();
+    });
+    input?.addEventListener("keydown", (e) => {
+      if (!paletteState) return;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        updatePaletteSelection(paletteState.selectedIndex + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        updatePaletteSelection(paletteState.selectedIndex - 1);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        updatePaletteSelection(0);
+      } else if (e.key === "End") {
+        e.preventDefault();
+        updatePaletteSelection(paletteState.filtered.length - 1);
+      } else if (e.key === "PageDown") {
+        e.preventDefault();
+        updatePaletteSelection(paletteState.selectedIndex + 8);
+      } else if (e.key === "PageUp") {
+        e.preventDefault();
+        updatePaletteSelection(paletteState.selectedIndex - 8);
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        const chosen = paletteState.filtered[paletteState.selectedIndex];
+        if (!chosen) return;
+        const restore = chosen.restoreFocus !== false;
+        closeCommandPalette(restore);
+        if (typeof chosen.run === "function") {
+          chosen.run({ ctrlKey: e.ctrlKey, metaKey: e.metaKey, shiftKey: e.shiftKey });
+        }
+      }
+    });
+
+    renderPaletteResults();
+    activateModal(modal, "#palette-input");
+  }
+
+  // --- Roving-tabindex Tab Bar ---
+  function renderTabBar(containerEl, tabs, opts = {}) {
+    const bar = typeof containerEl === "string" ? document.querySelector(containerEl) : containerEl;
+    if (!bar) return;
+
+    if (typeof cleanupTabDrag === "function") {
+      cleanupTabDrag();
+    }
+
+    const prevActiveEl =
+      document.activeElement instanceof HTMLElement && bar.contains(document.activeElement)
+        ? document.activeElement
+        : null;
+    const prevFocusWasAdd = prevActiveEl?.id === "btn-new-tab";
+    const prevFocusTabId = prevActiveEl?.getAttribute("data-tab-id");
+
+    const list = Array.isArray(tabs) ? tabs : [];
+    if (list.length < 2 && !opts.alwaysShow) {
+      bar.classList.add("hidden");
+      bar.innerHTML = "";
+      return;
+    }
+
+    bar.classList.remove("hidden");
+    const controlsId = opts.controlsId ? String(opts.controlsId) : "";
+    const hasActive = list.some((t) => t.active);
+
+    const itemsHtml = list
+      .map((t, idx) => {
+        const tabId = String(t.id);
+        const isActive = Boolean(t.active) || (!hasActive && idx === 0);
+        const title = String(t.title || "Untitled");
+        const tooltip = String(t.file_path || title);
+        const dirtyDot = t.dirty
+          ? '<span class="tab-dirty-dot" aria-hidden="true">●</span><span class="sr-only"> (unsaved changes)</span>'
+          : "";
+        const closeLabel = t.dirty
+          ? `Close ${escapeHtml(title)} (unsaved changes)`
+          : `Close ${escapeHtml(title)}`;
+        const controlsAttr = controlsId ? ` aria-controls="${escapeHtml(controlsId)}"` : "";
+        return `<div class="tab-wrapper ${isActive ? "active cael-active" : ""}" data-wrap-tab-id="${escapeHtml(tabId)}">
+          <button class="tab-item ${isActive ? "active cael-active" : ""}" data-tab-id="${escapeHtml(tabId)}" type="button" role="tab" aria-selected="${isActive ? "true" : "false"}"${controlsAttr} aria-keyshortcuts="Delete Control+W" tabindex="${isActive ? "0" : "-1"}" title="${escapeHtml(tooltip)}">
+            ${dirtyDot}<span class="tab-title">${escapeHtml(title)}</span>
+          </button>
+          ${list.length >= 2 ? `<button class="tab-close" type="button" tabindex="-1" data-close-id="${escapeHtml(tabId)}" title="Close Tab (Ctrl+W)" aria-label="${closeLabel}">×</button>` : ""}
+        </div>`;
+      })
+      .join("");
+
+    const addBtnHtml =
+      opts.showNewTab !== false && typeof opts.onNewTab === "function"
+        ? '<button class="tab-add-btn" id="btn-new-tab" type="button" title="New Tab (Ctrl+T)" aria-label="New tab">+</button>'
+        : "";
+    bar.innerHTML = itemsHtml + addBtnHtml;
+
+    const tabWrappers = Array.from(bar.querySelectorAll(".tab-wrapper"));
+    const tabEls = Array.from(bar.querySelectorAll(".tab-item"));
+
+    const focusTab = (targetIdx) => {
+      if (tabEls.length === 0) return;
+      const clamped = ((targetIdx % tabEls.length) + tabEls.length) % tabEls.length;
+      tabEls.forEach((b, bIdx) => {
+        b.setAttribute("tabindex", bIdx === clamped ? "0" : "-1");
+      });
+      tabEls[clamped]?.focus();
+    };
+
+    tabEls.forEach((el, idx) => {
+      const wrapEl = tabWrappers[idx] || el;
+      const rawId = el.getAttribute("data-tab-id");
+      const tabObj = list[idx];
+      const tabId = tabObj ? tabObj.id : rawId;
+
+      el.addEventListener("click", () => {
+        if (Date.now() < suppressTabClickUntil) return;
+        if (!el.classList.contains("active") && typeof opts.onSwitch === "function") {
+          opts.onSwitch(tabId);
+        }
+      });
+
+      wrapEl.addEventListener("auxclick", (e) => {
+        if (e.button === 1 && list.length >= 2 && typeof opts.onClose === "function") {
+          e.preventDefault();
+          opts.onClose(tabId);
+        }
+      });
+
+      if (list.length >= 2 && typeof opts.onReorder === "function") {
+        wrapEl.addEventListener("pointerdown", (e) => {
+          if (e.button !== 0) return;
+          if (e.target instanceof Element && e.target.closest(".tab-close")) return;
+          if (typeof cleanupTabDrag === "function") cleanupTabDrag();
+
+          const fromId = tabId;
+          const fromIdx = idx;
+          const startX = e.clientX;
+          const startY = e.clientY;
+          let started = false;
+          let targetId = null;
+
+          const cleanup = () => {
+            window.removeEventListener("pointermove", onMove);
+            window.removeEventListener("pointerup", onUp);
+            window.removeEventListener("pointercancel", onCancel);
+            window.removeEventListener("keydown", onKey, true);
+            cleanupTabDrag = null;
+            wrapEl.classList.remove("tab-dragging");
+            tabWrappers.forEach((t) => {
+              t.classList.remove("tab-drop-before", "tab-drop-after");
+            });
+            document.body.classList.remove("tabs-reordering");
+          };
+
+          const onMove = (ev) => {
+            if (!started) {
+              if (Math.hypot(ev.clientX - startX, ev.clientY - startY) < 5) return;
+              started = true;
+              wrapEl.classList.add("tab-dragging");
+              document.body.classList.add("tabs-reordering");
+            }
+            const rects = tabWrappers.map((t) => t.getBoundingClientRect());
+            let candIdx = rects.findIndex((r) => ev.clientX >= r.left && ev.clientX <= r.right);
+            if (candIdx === -1 && rects.length > 0) {
+              if (ev.clientX < rects[0].left) {
+                candIdx = 0;
+              } else if (ev.clientX > rects[rects.length - 1].right) {
+                candIdx = rects.length - 1;
+              } else {
+                let bestDist = Infinity;
+                rects.forEach((r, rIdx) => {
+                  const mid = (r.left + r.right) / 2;
+                  const dist = Math.abs(ev.clientX - mid);
+                  if (dist < bestDist) {
+                    bestDist = dist;
+                    candIdx = rIdx;
+                  }
+                });
+              }
+            }
+            tabWrappers.forEach((t) => {
+              t.classList.remove("tab-drop-before", "tab-drop-after");
+            });
+            if (candIdx >= 0 && candIdx !== fromIdx) {
+              const candEl = tabWrappers[candIdx];
+              const candObj = list[candIdx];
+              targetId = candObj ? candObj.id : candEl.getAttribute("data-wrap-tab-id");
+              candEl.classList.add(candIdx < fromIdx ? "tab-drop-before" : "tab-drop-after");
+            } else {
+              targetId = null;
+            }
+          };
+
+          const onUp = (ev) => {
+            if (ev.button !== 0) return;
+            const didStart = started;
+            const dropTarget = targetId;
+            cleanup();
+            if (didStart) {
+              suppressTabClickUntil = Date.now() + 250;
+              if (dropTarget !== null && dropTarget !== fromId) {
+                opts.onReorder(fromId, dropTarget);
+              }
+            }
+          };
+
+          const onCancel = () => {
+            if (started) suppressTabClickUntil = Date.now() + 250;
+            cleanup();
+          };
+
+          const onKey = (ev) => {
+            if (ev.key === "Escape") {
+              ev.preventDefault();
+              ev.stopPropagation();
+              if (started) suppressTabClickUntil = Date.now() + 250;
+              cleanup();
+            }
+          };
+
+          cleanupTabDrag = cleanup;
+          window.addEventListener("pointermove", onMove);
+          window.addEventListener("pointerup", onUp);
+          window.addEventListener("pointercancel", onCancel);
+          window.addEventListener("keydown", onKey, true);
+        });
+      }
+
+      el.addEventListener("keydown", (e) => {
+        if (e.target !== el) return;
+        if (e.altKey && e.shiftKey && (e.key === "ArrowLeft" || e.key === "ArrowRight")) {
+          if (list.length >= 2 && typeof opts.onReorder === "function") {
+            const targetIdx = idx + (e.key === "ArrowLeft" ? -1 : 1);
+            if (targetIdx >= 0 && targetIdx < list.length) {
+              e.preventDefault();
+              opts.onReorder(tabId, list[targetIdx].id);
+              announce(e.key === "ArrowLeft" ? "Moved tab left." : "Moved tab right.");
+            }
+          }
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          focusTab(idx + 1);
+        } else if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          focusTab(idx - 1);
+        } else if (e.key === "Home") {
+          e.preventDefault();
+          focusTab(0);
+        } else if (e.key === "End") {
+          e.preventDefault();
+          focusTab(tabEls.length - 1);
+        } else if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          if (!el.classList.contains("active") && typeof opts.onSwitch === "function") {
+            opts.onSwitch(tabId);
+          }
+        } else if (e.key === "Delete" && list.length >= 2 && typeof opts.onClose === "function") {
+          e.preventDefault();
+          opts.onClose(tabId);
+        }
+      });
+    });
+
+    bar.querySelectorAll(".tab-close").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        if (typeof opts.onClose !== "function") return;
+        const rawCloseId = btn.getAttribute("data-close-id");
+        const matched = list.find((t) => String(t.id) === rawCloseId);
+        opts.onClose(matched ? matched.id : rawCloseId);
+      });
+    });
+
+    bar.querySelector("#btn-new-tab")?.addEventListener("click", () => {
+      if (typeof opts.onNewTab === "function") opts.onNewTab();
+    });
+
+    if (prevFocusWasAdd) {
+      bar.querySelector("#btn-new-tab")?.focus({ preventScroll: true });
+    } else if (prevFocusTabId) {
+      const target =
+        bar.querySelector(`.tab-item[data-tab-id="${CSS.escape(prevFocusTabId)}"]`) ||
+        bar.querySelector('.tab-item[tabindex="0"]');
+      target?.focus({ preventScroll: true });
+    }
+  }
+
+  // --- Toast Notifications ---
+  function showToast(message, opts = {}) {
+    if (!message) return;
+    const el = ensureElement(
+      "cael-toast",
+      () => {
+        const div = document.createElement("div");
+        div.className = "cael-toast";
+        div.setAttribute("aria-hidden", "true");
+        return div;
+      },
+      "body",
+    );
+    el.textContent = String(message);
+    el.classList.add("visible");
+    if (toastTimer) clearTimeout(toastTimer);
+    const duration = Math.max(800, safeInt(opts.durationMs, 3200));
+    toastTimer = setTimeout(() => {
+      toastTimer = 0;
+      el.classList.remove("visible");
+    }, duration);
+    if (opts.announce !== false) {
+      announce(String(message));
+    }
+  }
+
+  // --- Global Shortcuts ---
+  function wireGlobalShortcuts(handlers = {}) {
+    const onKeyDown = (e) => {
+      if (e.key === "Escape") {
+        const appDialog = document.getElementById("app-dialog-modal");
+        if (appDialog && !appDialog.classList.contains("hidden")) {
+          e.preventDefault();
+          closeAppDialog(activeAppDialogCancelId);
+          return;
+        }
+        const palette = document.getElementById("palette-modal");
+        if (palette && !palette.classList.contains("hidden")) {
+          e.preventDefault();
+          closeCommandPalette(true);
+          return;
+        }
+        const prefs = document.getElementById("prefs-modal");
+        if (prefs && !prefs.classList.contains("hidden")) {
+          e.preventDefault();
+          closePrefsModal(true);
+          return;
+        }
+        const about = document.getElementById("about-modal");
+        if (about && !about.classList.contains("hidden")) {
+          e.preventDefault();
+          closeAboutModal(true);
+          return;
+        }
+        if (typeof handlers.onEscape === "function" && handlers.onEscape(e) === true) {
+          e.preventDefault();
+          return;
+        }
+      }
+
+      if (activeModalEl) return;
+
+      const targetEl = e.target instanceof HTMLElement ? e.target : null;
+      const inEditable = Boolean(
+        targetEl &&
+          targetEl.closest(
+            'input, textarea, select, [contenteditable="true"], [contenteditable=""]',
+          ),
+      );
+      const ctrl = e.ctrlKey && !e.altKey;
+      const key = e.key.toLowerCase();
+
+      if (e.key === "F6" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (typeof handlers.onCyclePane === "function") {
+          e.preventDefault();
+          handlers.onCyclePane(e.shiftKey ? -1 : 1, e);
+          return;
+        }
+      }
+      if (e.key === "F11" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+        if (typeof handlers.onFullscreen === "function") {
+          e.preventDefault();
+          handlers.onFullscreen(e);
+          return;
+        }
+      }
+      if ((e.key === "F10" && e.shiftKey && !e.ctrlKey && !e.altKey) || e.key === "ContextMenu") {
+        if (typeof handlers.onContextMenu === "function") {
+          e.preventDefault();
+          handlers.onContextMenu(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && e.key === ",") {
+        if (typeof handlers.onPreferences === "function") {
+          e.preventDefault();
+          handlers.onPreferences(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "k") {
+        if (typeof handlers.onCommandPalette === "function") {
+          e.preventDefault();
+          handlers.onCommandPalette(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "f") {
+        if (typeof handlers.onFind === "function") {
+          e.preventDefault();
+          handlers.onFind(e);
+          return;
+        }
+      }
+      if (ctrl && e.shiftKey && key === "t") {
+        if (typeof handlers.onCycleTheme === "function") {
+          e.preventDefault();
+          handlers.onCycleTheme(e);
+          return;
+        }
+      }
+      if (ctrl && e.shiftKey && key === "p") {
+        if (typeof handlers.onAlwaysOnTop === "function") {
+          e.preventDefault();
+          handlers.onAlwaysOnTop(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "n") {
+        if (typeof handlers.onNew === "function") {
+          e.preventDefault();
+          handlers.onNew(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "o") {
+        if (typeof handlers.onOpen === "function") {
+          e.preventDefault();
+          handlers.onOpen(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "s") {
+        if (typeof handlers.onSave === "function") {
+          e.preventDefault();
+          handlers.onSave(e);
+          return;
+        }
+      }
+      if (ctrl && e.shiftKey && key === "s") {
+        if (typeof handlers.onSaveAs === "function") {
+          e.preventDefault();
+          handlers.onSaveAs(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "t") {
+        if (typeof handlers.onNewTab === "function") {
+          e.preventDefault();
+          handlers.onNewTab(e);
+          return;
+        }
+      }
+      if (ctrl && !e.shiftKey && key === "w") {
+        if (typeof handlers.onCloseTab === "function" && handlers.onCloseTab(e) !== false) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (ctrl && e.key === "Tab") {
+        const fn = e.shiftKey ? handlers.onPrevTab : handlers.onNextTab;
+        if (typeof fn === "function" && fn(e) !== false) {
+          e.preventDefault();
+          return;
+        }
+      }
+      if (ctrl && (e.key === "=" || e.key === "+")) {
+        if (typeof handlers.onZoomIn === "function") {
+          e.preventDefault();
+          handlers.onZoomIn(e);
+          return;
+        }
+      }
+      if (ctrl && e.key === "-") {
+        if (typeof handlers.onZoomOut === "function") {
+          e.preventDefault();
+          handlers.onZoomOut(e);
+          return;
+        }
+      }
+      if (ctrl && e.key === "0") {
+        if (typeof handlers.onZoomReset === "function") {
+          e.preventDefault();
+          handlers.onZoomReset(e);
+          return;
+        }
+      }
+      if (e.key === "F5" || (ctrl && !e.shiftKey && key === "r")) {
+        if (typeof handlers.onReload === "function") {
+          e.preventDefault();
+          handlers.onReload(e);
+          return;
+        }
+      }
+      if (e.ctrlKey && e.altKey && !e.shiftKey && key === "z") {
+        if (typeof handlers.onZenMode === "function") {
+          e.preventDefault();
+          handlers.onZenMode(e);
+          return;
+        }
+      }
+      if (
+        e.key === "BrowserBack" ||
+        (!inEditable && e.altKey && !e.ctrlKey && e.key === "ArrowLeft")
+      ) {
+        if (typeof handlers.onBack === "function") {
+          e.preventDefault();
+          handlers.onBack(e);
+          return;
+        }
+      }
+      if (
+        e.key === "BrowserForward" ||
+        (!inEditable && e.altKey && !e.ctrlKey && e.key === "ArrowRight")
+      ) {
+        if (typeof handlers.onForward === "function") {
+          e.preventDefault();
+          handlers.onForward(e);
+          return;
+        }
+      }
+      if (typeof handlers.extra === "function") {
+        handlers.extra(e, { inEditable, ctrl, key });
+      }
+    };
+
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }
+
+  // --- Shared Icons (canonical 16x16 currentColor SVGs from CaelMark) ---
+  const ICONS = {
+    back: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"/></svg>',
+    fwd: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"/></svg>',
+    reload: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>',
+    toc: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2 4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm3.75-1.5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5ZM3 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm-1 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></svg>',
+    code: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"/></svg>',
+    sun: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Z"/></svg>',
+    pin: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M4.456.734a1.75 1.75 0 0 1 2.826.504l.613 1.327a3.081 3.081 0 0 0 2.084 1.707l2.454.584c1.332.317 1.8 1.972.832 2.94L11.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06L10 11.06l-2.204 2.205c-.968.968-2.623.5-2.94-.832l-.584-2.454a3.081 3.081 0 0 0-1.707-2.084l-1.327-.613a1.75 1.75 0 0 1-.504-2.826L4.456.734ZM5.92 1.866a.25.25 0 0 0-.404-.072L1.794 5.516a.25.25 0 0 0 .072.404l1.327.613A4.582 4.582 0 0 1 5.73 9.63l.584 2.454a.25.25 0 0 0 .42.119L9.47 9.47l.53-.53 2.203-2.204a.25.25 0 0 0-.119-.42l-2.454-.584a4.582 4.582 0 0 1-3.098-2.539L5.92 1.866Z"/></svg>',
+    search: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>',
+    folder: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75ZM1.5 2.75a.25.25 0 0 1 .25-.25H5a.25.25 0 0 1 .2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v8.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25V2.75Z"/></svg>',
+    up: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0Z"/></svg>',
+    chevronRight: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>',
+    chevronDown: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg>',
+    expandAll: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m8.177.677 2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25a.75.75 0 0 1-1.5 0V4H5.104a.25.25 0 0 1-.177-.427L7.823.677a.25.25 0 0 1 .354 0ZM7.25 10.75a.75.75 0 0 1 1.5 0V12h2.146a.25.25 0 0 1 .177.427l-2.896 2.896a.25.25 0 0 1-.354 0l-2.896-2.896A.25.25 0 0 1 5.104 12H7.25v-1.25Zm-5-2a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"/></svg>',
+    collapseAll: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M9 1a.75.75 0 0 0-1.5 0v2.19L5.53 1.22a.75.75 0 0 0-1.06 1.06l3.25 3.25a.75.75 0 0 0 1.06 0l3.25-3.25a.75.75 0 0 0-1.06-1.06L9 3.19V1Zm-1.5 14a.75.75 0 0 0 1.5 0v-2.19l1.97 1.97a.75.75 0 1 0 1.06-1.06l-3.25-3.25a.75.75 0 0 0-1.06 0l-3.25 3.25a.75.75 0 0 0 1.06 1.06l1.97-1.97V15Z"/></svg>',
+    filter: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M.75 3h14.5a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1 0-1.5ZM3 7.75A.75.75 0 0 1 3.75 7h8.5a.75.75 0 0 1 0 1.5h-8.5A.75.75 0 0 1 3 7.75Zm3 4a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>',
+    export: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14ZM7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>',
+    copy: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>',
+  };
+
+  // --- Shared Menu Popover & Standard Toolbar / Status Bar Chrome ---
+  let activeMenuPopover = null;
+  let popoverOutsideListener = null;
+  let popoverMenuCycle = [];
+  let popoverOnOpenMenu = null;
+
+  function getActivePopover() {
+    return activeMenuPopover ? { kind: activeMenuPopover.kind, anchorId: activeMenuPopover.anchorId } : null;
+  }
+
+  function syncMenuBtnExpanded(anchorId, expanded) {
+    if (!anchorId) return;
+    const btn = document.getElementById(anchorId);
+    if (!btn) return;
+    btn.classList.toggle("active", expanded);
+    btn.setAttribute("aria-expanded", expanded ? "true" : "false");
+  }
+
+  function closeMenuPopover(restoreFocus = false) {
+    const prev = activeMenuPopover;
+    activeMenuPopover = null;
+    if (popoverOutsideListener) {
+      document.removeEventListener("mousedown", popoverOutsideListener, true);
+      popoverOutsideListener = null;
+    }
+    const root = document.getElementById("popover-root");
+    if (root) {
+      root.innerHTML = "";
+    }
+    if (prev) {
+      syncMenuBtnExpanded(prev.anchorId, false);
+      if (restoreFocus) {
+        const target = prev.anchorId ? document.getElementById(prev.anchorId) : prev.returnFocus;
+        if (target && target.isConnected && typeof target.focus === "function") {
+          target.focus({ preventScroll: true });
+        }
+      }
+    }
+  }
+
+  function openMenuPopover(opts = {}) {
+    const kind = String(opts.kind || "");
+    const anchorId = String(opts.anchorId || "");
+    const items = Array.isArray(opts.items) ? opts.items : [];
+    const ariaLabel = String(opts.ariaLabel || "Menu");
+    const focusFirst = opts.focusFirst !== false;
+    const anchor = anchorId ? document.getElementById(anchorId) : null;
+    if (!anchor) return;
+
+    const root = ensureElement("popover-root", () => {
+      const div = document.createElement("div");
+      return div;
+    });
+    if (activeMenuPopover) {
+      closeMenuPopover(false);
+    }
+
+    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : anchor;
+    const pop = document.createElement("div");
+    pop.className = "cael-popover popover cael-menu-popover";
+    pop.setAttribute("role", "menu");
+    pop.setAttribute("aria-label", ariaLabel);
+
+    items.forEach((entry) => {
+      if (!entry) return;
+      if (entry.type === "divider") {
+        const div = document.createElement("div");
+        div.className = "menu-divider";
+        div.setAttribute("role", "separator");
+        pop.appendChild(div);
+        return;
+      }
+      if (entry.type === "section") {
+        const row = document.createElement("div");
+        row.className = "menu-section-row";
+        const title = document.createElement("span");
+        title.className = "menu-section-title";
+        title.textContent = String(entry.label || "");
+        row.appendChild(title);
+        if (entry.hint) {
+          const hint = document.createElement("span");
+          hint.className = "menu-shortcut";
+          hint.setAttribute("aria-hidden", "true");
+          hint.textContent = String(entry.hint);
+          row.appendChild(hint);
+        }
+        pop.appendChild(row);
+        return;
+      }
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "menu-item";
+      if (entry.id) btn.id = String(entry.id);
+      const role = entry.role === "menuitemcheckbox" || entry.role === "menuitemradio" ? entry.role : "menuitem";
+      btn.setAttribute("role", role);
+      if (role !== "menuitem") {
+        btn.setAttribute("aria-checked", entry.checked ? "true" : "false");
+      }
+      if (entry.shortcutAria) btn.setAttribute("aria-keyshortcuts", String(entry.shortcutAria));
+      if (entry.title) btn.title = String(entry.title);
+      if (entry.disabled) btn.disabled = true;
+
+      const labelSpan = document.createElement("span");
+      labelSpan.textContent = String(entry.label || "");
+      btn.appendChild(labelSpan);
+
+      const trailing = entry.shortcut || (role !== "menuitem" && entry.checked ? "✓" : "");
+      if (trailing) {
+        const scSpan = document.createElement("span");
+        scSpan.className = "menu-shortcut";
+        scSpan.setAttribute("aria-hidden", "true");
+        scSpan.textContent = String(trailing);
+        btn.appendChild(scSpan);
+      }
+
+      btn.addEventListener("click", () => {
+        if (btn.disabled) return;
+        const keepOpen = entry.keepOpen === true;
+        if (!keepOpen) closeMenuPopover(entry.restoreFocus !== false);
+        if (typeof entry.onClick === "function") entry.onClick();
+      });
+      pop.appendChild(btn);
+    });
+
+    root.innerHTML = "";
+    root.appendChild(pop);
+
+    const rect = anchor.getBoundingClientRect();
+    const maxLeft = Math.max(8, window.innerWidth - 260);
+    pop.style.left = `${Math.max(8, Math.min(Math.round(rect.left), maxLeft))}px`;
+    pop.style.top = `${Math.round(rect.bottom + 4)}px`;
+
+    syncMenuBtnExpanded(anchorId, true);
+    activeMenuPopover = { kind, anchorId, returnFocus };
+
+    const getMenuButtons = () =>
+      Array.from(pop.querySelectorAll('button[role^="menuitem"]:not([disabled])'));
+
+    pop.addEventListener("keydown", (e) => {
+      const buttons = getMenuButtons();
+      const idx = buttons.indexOf(document.activeElement);
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeMenuPopover(true);
+        return;
+      }
+      if (e.key === "ArrowDown" && buttons.length > 0) {
+        e.preventDefault();
+        buttons[(idx + 1) % buttons.length]?.focus();
+        return;
+      }
+      if (e.key === "ArrowUp" && buttons.length > 0) {
+        e.preventDefault();
+        buttons[(idx - 1 + buttons.length) % buttons.length]?.focus();
+        return;
+      }
+      if (e.key === "Home" && buttons.length > 0) {
+        e.preventDefault();
+        buttons[0]?.focus();
+        return;
+      }
+      if (e.key === "End" && buttons.length > 0) {
+        e.preventDefault();
+        buttons[buttons.length - 1]?.focus();
+        return;
+      }
+      if (
+        (e.key === "ArrowLeft" || e.key === "ArrowRight") &&
+        popoverMenuCycle.length > 1 &&
+        typeof popoverOnOpenMenu === "function"
+      ) {
+        const curIdx = popoverMenuCycle.findIndex((m) => m.kind === kind);
+        if (curIdx >= 0) {
+          e.preventDefault();
+          const delta = e.key === "ArrowRight" ? 1 : -1;
+          const next = popoverMenuCycle[(curIdx + delta + popoverMenuCycle.length) % popoverMenuCycle.length];
+          popoverOnOpenMenu(next.kind, next.anchorId, true);
+        }
+      }
+    });
+
+    popoverOutsideListener = (e) => {
+      const target = e.target;
+      if (!(target instanceof Node)) return;
+      if (pop.contains(target)) return;
+      if (anchor.contains(target)) return;
+      closeMenuPopover(false);
+    };
+    document.addEventListener("mousedown", popoverOutsideListener, true);
+
+    if (focusFirst) {
+      const buttons = getMenuButtons();
+      if (buttons.length > 0) buttons[0].focus({ preventScroll: true });
+    }
+  }
+
+  function spinIconButton(btn) {
+    if (!btn || prefersReducedMotion()) return;
+    btn.classList.remove("spinning");
+    void btn.offsetWidth;
+    btn.classList.add("spinning");
+    const clear = () => btn.classList.remove("spinning");
+    btn.addEventListener("animationend", clear, { once: true });
+    setTimeout(clear, 500);
+  }
+
+  function createToolbarButton(spec) {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "tb-btn";
+    if (spec.extraClass) {
+      String(spec.extraClass)
+        .split(/\s+/)
+        .filter(Boolean)
+        .forEach((cls) => {
+          btn.classList.add(cls);
+        });
+    }
+    if (spec.id) btn.id = String(spec.id);
+    if (spec.title) btn.title = String(spec.title);
+    if (spec.ariaLabel) btn.setAttribute("aria-label", String(spec.ariaLabel));
+    if (spec.ariaHasPopup) btn.setAttribute("aria-haspopup", String(spec.ariaHasPopup));
+    if (spec.ariaExpanded !== undefined) {
+      btn.setAttribute("aria-expanded", spec.ariaExpanded ? "true" : "false");
+    }
+    if (spec.ariaPressed !== undefined) {
+      btn.setAttribute("aria-pressed", spec.ariaPressed ? "true" : "false");
+    }
+    if (spec.active) btn.classList.add("active");
+    if (spec.disabled) btn.disabled = true;
+    if (spec.icon && Object.hasOwn(ICONS, spec.icon)) {
+      btn.innerHTML = ICONS[spec.icon];
+    }
+    if (spec.label) {
+      const span = document.createElement("span");
+      span.textContent = String(spec.label);
+      btn.appendChild(span);
+    }
+    if (typeof spec.onClick === "function") {
+      btn.addEventListener("click", spec.onClick);
+    }
+    return btn;
+  }
+
+  function renderStandardToolbar(toolbarEl, opts = {}) {
+    if (!toolbarEl) return;
+    const focusedId =
+      document.activeElement instanceof HTMLElement && toolbarEl.contains(document.activeElement)
+        ? document.activeElement.id
+        : null;
+
+    const menus = Array.isArray(opts.menus) ? opts.menus : [];
+    const quickActions = Array.isArray(opts.quickActions) ? opts.quickActions : [];
+    const rightControls = Array.isArray(opts.rightControls) ? opts.rightControls : [];
+    const onOpenMenu = typeof opts.onOpenMenu === "function" ? opts.onOpenMenu : null;
+
+    popoverMenuCycle = menus.map((m) => ({
+      kind: String(m.kind || `menu_${m.id}`),
+      anchorId: String(m.anchorId || `btn-menu-${m.id}`),
+    }));
+    popoverOnOpenMenu = onOpenMenu;
+
+    const leftGroup = document.createElement("div");
+    leftGroup.className = "tb-group";
+
+    menus.forEach((m) => {
+      const kind = String(m.kind || `menu_${m.id}`);
+      const anchorId = String(m.anchorId || `btn-menu-${m.id}`);
+      const isOpen = activeMenuPopover?.kind === kind;
+      const btn = createToolbarButton({
+        id: anchorId,
+        extraClass: "tb-menu-btn",
+        label: m.label,
+        title: m.title,
+        ariaHasPopup: "menu",
+        ariaExpanded: isOpen,
+        active: isOpen,
+        onClick: (e) => {
+          e.stopPropagation();
+          if (activeMenuPopover?.kind === kind) {
+            closeMenuPopover(false);
+          } else if (onOpenMenu) {
+            onOpenMenu(kind, anchorId, true);
+          }
+        },
+      });
+      btn.addEventListener("mouseenter", () => {
+        if (activeMenuPopover && activeMenuPopover.kind !== kind && onOpenMenu) {
+          onOpenMenu(kind, anchorId, false);
+        }
+      });
+      leftGroup.appendChild(btn);
+    });
+
+    if (typeof opts.onCommands === "function") {
+      leftGroup.appendChild(
+        createToolbarButton({
+          id: "btn-menu-commands",
+          extraClass: "tb-menu-btn",
+          label: "Commands",
+          title: "Command Palette (Ctrl+K)",
+          ariaHasPopup: "dialog",
+          onClick: () => {
+            closeMenuPopover(false);
+            opts.onCommands();
+          },
+        })
+      );
+    }
+
+    if (typeof opts.onAbout === "function") {
+      leftGroup.appendChild(
+        createToolbarButton({
+          id: "btn-menu-about",
+          extraClass: "tb-menu-btn",
+          label: "About",
+          ariaHasPopup: "dialog",
+          onClick: () => {
+            closeMenuPopover(false);
+            opts.onAbout();
+          },
+        })
+      );
+    }
+
+    if (quickActions.length > 0) {
+      const sep = document.createElement("span");
+      sep.className = "tb-sep";
+      sep.setAttribute("aria-hidden", "true");
+      leftGroup.appendChild(sep);
+      quickActions.forEach((act) => {
+        if (!act) return;
+        leftGroup.appendChild(createToolbarButton(act));
+      });
+    }
+
+    const rightGroup = document.createElement("div");
+    rightGroup.className = "tb-group";
+
+    rightControls.forEach((ctrl) => {
+      if (!ctrl) return;
+      if (ctrl instanceof Node) {
+        rightGroup.appendChild(ctrl);
+      } else {
+        rightGroup.appendChild(createToolbarButton(ctrl));
+      }
+    });
+
+    if (opts.zoom && typeof opts.zoom === "object") {
+      const pct = Math.max(50, Math.min(250, safeInt(opts.zoom.percent, 100)));
+      const zoomGroup = document.createElement("div");
+      zoomGroup.className = "zoom-group";
+      zoomGroup.setAttribute("role", "group");
+      zoomGroup.setAttribute("aria-label", "Zoom");
+      zoomGroup.appendChild(
+        createToolbarButton({
+          id: "btn-zoom-out",
+          label: "−",
+          title: "Zoom Out (Ctrl+-)",
+          ariaLabel: "Zoom out",
+          onClick: opts.zoom.onOut,
+        })
+      );
+      zoomGroup.appendChild(
+        createToolbarButton({
+          id: "btn-zoom-reset",
+          label: `${pct}%`,
+          title: "Reset Zoom (Ctrl+0)",
+          ariaLabel: `Reset zoom, ${pct}%`,
+          onClick: opts.zoom.onReset,
+        })
+      );
+      zoomGroup.appendChild(
+        createToolbarButton({
+          id: "btn-zoom-in",
+          label: "+",
+          title: "Zoom In (Ctrl+=)",
+          ariaLabel: "Zoom in",
+          onClick: opts.zoom.onIn,
+        })
+      );
+      rightGroup.appendChild(zoomGroup);
+    }
+
+    if (opts.theme && typeof opts.theme === "object") {
+      const mode = String(opts.theme.mode || "system");
+      const label = mode === "light" ? "Light" : mode === "dark" ? "Dark" : "System";
+      rightGroup.appendChild(
+        createToolbarButton({
+          id: "btn-theme",
+          icon: "sun",
+          label,
+          title: "Cycle Theme (Ctrl+Shift+T)",
+          ariaLabel: `Theme: ${label}. Cycle theme mode`,
+          onClick: opts.theme.onCycle,
+        })
+      );
+    }
+
+    if (opts.pin && typeof opts.pin === "object") {
+      const pinned = Boolean(opts.pin.active);
+      rightGroup.appendChild(
+        createToolbarButton({
+          id: "btn-pin",
+          icon: "pin",
+          active: pinned,
+          title: "Always on Top (Ctrl+Shift+P)",
+          ariaLabel: "Always on top",
+          ariaPressed: pinned,
+          onClick: opts.pin.onToggle,
+        })
+      );
+    }
+
+    toolbarEl.innerHTML = "";
+    toolbarEl.appendChild(leftGroup);
+    toolbarEl.appendChild(rightGroup);
+
+    if (focusedId && !activeMenuPopover) {
+      const target = document.getElementById(focusedId);
+      if (target && !target.disabled && typeof target.focus === "function") {
+        target.focus({ preventScroll: true });
+      }
+    }
+  }
+
+  function renderStandardStatusBar(barEl, opts = {}) {
+    if (!barEl) return;
+    const showMetrics = Boolean(opts.showMetrics);
+    const leftItems = Array.isArray(opts.leftItems) ? opts.leftItems.filter(Boolean) : [];
+    const rightItems = Array.isArray(opts.rightItems) ? opts.rightItems.filter(Boolean) : [];
+
+    if (!showMetrics && leftItems.length === 0 && rightItems.length === 0) {
+      barEl.classList.add("hidden");
+      barEl.innerHTML = "";
+      return;
+    }
+
+    barEl.classList.remove("hidden");
+    const leftZone = document.createElement("div");
+    leftZone.className = "sb-left-zone";
+
+    if (showMetrics) {
+      const m = document.createElement("span");
+      m.id = "sb-metrics";
+      m.className = "sb-item sb-metrics sb-mono";
+      if (opts.metricsText) m.textContent = String(opts.metricsText);
+      leftZone.appendChild(m);
+    }
+
+    const appendItems = (zone, list) => {
+      list.forEach((item, idx) => {
+        if (item instanceof Node) {
+          zone.appendChild(item);
+          return;
+        }
+        if (item.sep || (idx > 0 && item.sepBefore)) {
+          const sep = document.createElement("span");
+          sep.className = "sb-sep";
+          sep.setAttribute("aria-hidden", "true");
+          zone.appendChild(sep);
+          if (item.sep) return;
+        }
+        const span = document.createElement("span");
+        span.className = "sb-item";
+        if (item.mono) span.classList.add("sb-mono");
+        if (item.extraClass) {
+          String(item.extraClass)
+            .split(/\s+/)
+            .filter(Boolean)
+            .forEach((cls) => {
+              span.classList.add(cls);
+            });
+        }
+        if (item.id) span.id = String(item.id);
+        if (item.title) span.title = String(item.title);
+        span.textContent = String(item.text || "");
+        zone.appendChild(span);
+      });
+    };
+
+    appendItems(leftZone, leftItems);
+
+    const rightZone = document.createElement("div");
+    rightZone.className = "sb-right-zone";
+    appendItems(rightZone, rightItems);
+
+    barEl.innerHTML = "";
+    barEl.appendChild(leftZone);
+    barEl.appendChild(rightZone);
+  }
+
+  window.CaelUI = {
+    ICONS,
+    escapeHtml,
+    prefersReducedMotion,
+    announce,
+    restoreFocusTarget,
+    syncModalBackgroundInert,
+    activateModal,
+    deactivateModal,
+    openAppDialog,
+    closeAppDialog,
+    openPrefsModal,
+    closePrefsModal,
+    openAboutModal,
+    setUpdateResult,
+    closeAboutModal,
+    openCommandPalette,
+    closeCommandPalette,
+    openMenuPopover,
+    closeMenuPopover,
+    getActivePopover,
+    renderStandardToolbar,
+    renderStandardStatusBar,
+    spinIconButton,
+    renderTabBar,
+    showToast,
+    wireGlobalShortcuts,
+  };
+})();

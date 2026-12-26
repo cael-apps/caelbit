@@ -1,0 +1,24 @@
+[workspace]
+resolver = "2"
+members = ["crates/caelbit-core", "crates/caelbit-app", "crates/caelbit-mcp", "app"]
+# `cargo test` / `cargo build` without -p only touch the libraries, which build on any OS.
+# The app is a Windows program: build it with `cargo build -p caelbit --release` on Windows
+# (or with `--target x86_64-pc-windows-gnu` when cross-compiling).
+default-members = ["crates/caelbit-core", "crates/caelbit-app", "crates/caelbit-mcp"]
+
+[workspace.package]
+version = "0.16.0"
+edition = "2021"
+license = "MIT"
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 4
+strip = true
