@@ -4,5 +4,9 @@
   "description": "Tools the release build needs: Anthropic's mcpb, which packs and checks the Claude extension",
   "dependencies": {
     "@anthropic-ai/mcpb": "2.1.2"
+  },
+  "overrides": {
+    "tmp": "^0.2.6",
+    "zod": "^4.6.6"
   }
 }

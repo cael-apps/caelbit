@@ -101,16 +101,14 @@ pub(crate) fn ensure_safe_dir(dir: &Path) -> R<()> {
 }
 
 pub(crate) fn export_basename(path: &Path) -> String {
-    let raw = path
-        .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default();
-    let stripped: String = strip_bidi_controls(&raw)
+    let path_str = path.to_string_lossy();
+    let raw = path_str.rsplit(['/', '\\']).next().unwrap_or("");
+    let stripped: String = strip_bidi_controls(raw)
         .chars()
         .filter(|c| !c.is_control())
         .collect();
     let trimmed = stripped.trim();
-    if trimmed.is_empty() {
+    if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
         "locale.json".to_string()
     } else {
         trimmed.to_string()
@@ -890,9 +888,16 @@ mod tests {
     fn export_basename_strips_directories_bidi_and_controls() {
         let p = Path::new(r"C:\some\folder\caelbit-ar.json");
         assert_eq!(export_basename(p), "caelbit-ar.json");
+        assert_eq!(
+            export_basename(Path::new(r"C:\dir/sub\caelbit-uk.json")),
+            "caelbit-uk.json"
+        );
         let hostile = Path::new("/tmp/\u{202E}nosj.ra-tibleac\u{2066}\x07\t.json");
         assert_eq!(export_basename(hostile), "nosj.ra-tibleac.json");
         assert_eq!(export_basename(Path::new("")), "locale.json");
+        assert_eq!(export_basename(Path::new(r"C:\")), "locale.json");
+        assert_eq!(export_basename(Path::new("/")), "locale.json");
+        assert_eq!(export_basename(Path::new("..")), "locale.json");
         assert_eq!(
             export_basename(Path::new("\u{202E}\u{200F}")),
             "locale.json"
