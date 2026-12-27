@@ -4622,7 +4622,7 @@ try:
         expect(page.locator(".about-name")).to_have_text("CaelBit")
         expect(page.locator(".about-ver")).to_have_text("v0.16.0")
         expect(page.locator("#btn-check-updates")).to_have_class(re.compile(r"\bprimary\b"))
-        expect(page.locator(".about-credits")).to_have_text("MIT License")
+        expect(page.locator(".about-credits")).to_have_text("MIT License · Fonts: Atkinson Hyperlegible (SIL OFL 1.1)")
         page.click("#btn-about-repo")
         expect(page.locator(".modal").last.locator("> h3")).to_have_text("External Link")
         expect(page.locator(".modal").last.locator(".modal-detail")).to_contain_text("https://github.com/cael-apps/caelbit")
@@ -4949,6 +4949,46 @@ try:
         expect(page.locator("#mem-back")).to_have_text("◀ Back")
         page.click(".modal button:has-text('Cancel')")
         expect(page.locator(".modal")).to_have_count(0)
+
+        step("fonts: bundled Atkinson faces and Appearance font pickers")
+        loaded_families = page.evaluate("""async () => {
+            await document.fonts.ready;
+            return [...new Set([...document.fonts].filter(f => f.status === 'loaded').map(f => f.family.replace(/['"]/g, '')))];
+        }""")
+        assert "Atkinson Hyperlegible Next" in loaded_families, loaded_families
+        assert "Atkinson Hyperlegible Mono" in loaded_families, loaded_families
+        page.keyboard.press("Control+,")
+        expect(page.locator(".modal > h3")).to_have_text("Preferences")
+        page.click(".prefs-cat[data-cat='appearance']")
+        expect(page.locator("#pref-ui-font")).to_be_visible()
+        expect(page.locator("#pref-mono-font")).to_be_visible()
+        expect(page.locator("#btn-fonts-open-folder")).to_be_visible()
+        expect(page.locator("#btn-fonts-reload")).to_be_visible()
+        wait_js(page, "Array.from(document.querySelectorAll('#pref-ui-font option')).some(o => o.value === 'Arial')")
+        wait_js(page, "Array.from(document.querySelectorAll('#pref-mono-font option')).some(o => o.value === 'Consolas')")
+        wait_js(page, "Array.from(document.querySelectorAll('#pref-mono-font option')).some(o => o.value === 'Cascadia Mono')")
+        n_font_reloads = len(calls(page, "fonts_reload"))
+        page.click("#btn-fonts-reload")
+        wait_js(page, f"window.__MOCK.calls.filter(c => c.cmd === 'fonts_reload').length === {n_font_reloads + 1}")
+        page.select_option("#pref-ui-font", "Arial")
+        page.select_option("#pref-mono-font", "Consolas")
+        page.click(".modal button:has-text('Save')")
+        expect(page.locator(".modal")).to_have_count(0)
+        wait_js(page, "window.__MOCK.settings.ui_font === 'Arial' && window.__MOCK.settings.mono_font === 'Consolas'")
+        ui_var = page.evaluate("document.documentElement.style.getPropertyValue('--ui-font')")
+        code_var = page.evaluate("document.documentElement.style.getPropertyValue('--code-font')")
+        assert "Arial" in ui_var, ui_var
+        assert "Consolas" in code_var, code_var
+        page.keyboard.press("Control+,")
+        expect(page.locator(".modal > h3")).to_have_text("Preferences")
+        page.click(".prefs-cat[data-cat='appearance']")
+        page.select_option("#pref-ui-font", "default")
+        page.select_option("#pref-mono-font", "default")
+        page.click(".modal button:has-text('Save')")
+        expect(page.locator(".modal")).to_have_count(0)
+        wait_js(page, "window.__MOCK.settings.ui_font === 'default' && window.__MOCK.settings.mono_font === 'default'")
+        assert page.evaluate("document.documentElement.style.getPropertyValue('--ui-font')") == ""
+        assert page.evaluate("document.documentElement.style.getPropertyValue('--code-font')") == ""
         browser.close()
 finally:
     srv.terminate()

@@ -567,5 +567,29 @@ mod tests {
             include_bytes!("../ui/base-tokens.css"),
             cael_ui::BASE_TOKENS_CSS.as_bytes()
         );
+        assert_eq!(
+            include_bytes!("../ui/fonts.css"),
+            cael_ui::FONTS_CSS.as_bytes()
+        );
+        assert_eq!(
+            include_bytes!("../ui/fonts/OFL.txt"),
+            cael_ui::FONTS_OFL_TXT.as_bytes()
+        );
+        assert_eq!(
+            include_bytes!("../ui/fonts/AtkinsonHyperlegibleNext-Variable.woff2"),
+            cael_ui::BUNDLED_FONTS[0].1
+        );
+        assert_eq!(
+            include_bytes!("../ui/fonts/AtkinsonHyperlegibleNext-Italic-Variable.woff2"),
+            cael_ui::BUNDLED_FONTS[1].1
+        );
+        assert_eq!(
+            include_bytes!("../ui/fonts/AtkinsonHyperlegibleMono-Variable.woff2"),
+            cael_ui::BUNDLED_FONTS[2].1
+        );
+        assert_eq!(
+            include_bytes!("../ui/fonts/AtkinsonHyperlegibleMono-Italic-Variable.woff2"),
+            cael_ui::BUNDLED_FONTS[3].1
+        );
     }
 }

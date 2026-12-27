@@ -3,10 +3,45 @@
  * Load a theme file (e.g., themes/default.css) after this stylesheet to override tokens.
  */
 
+/* Bundled Accessible Fonts (Atkinson Hyperlegible Next & Mono, SIL OFL 1.1) */
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./fonts/AtkinsonHyperlegibleNext-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Next";
+  src: url("./fonts/AtkinsonHyperlegibleNext-Italic-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  src: url("./fonts/AtkinsonHyperlegibleMono-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Atkinson Hyperlegible Mono";
+  src: url("./fonts/AtkinsonHyperlegibleMono-Italic-Variable.woff2") format("woff2");
+  font-weight: 200 800;
+  font-style: italic;
+  font-display: swap;
+}
+
 :root {
   --toolbar-height: 36px;
-  --body-font: "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
-  --code-font: "Cascadia Mono", "Consolas", "Courier New", monospace;
+  --ui-font: "Atkinson Hyperlegible Next", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif;
+  --body-font: var(--ui-font);
+  --content-font: var(--ui-font);
+  --code-font: "Atkinson Hyperlegible Mono", "Cascadia Mono", "Consolas", "Courier New", monospace;
   --radius-sm: 5px;
   --radius-md: 6px;
   --radius-toast: 8px;

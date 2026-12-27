@@ -27,7 +27,7 @@
     ptrDirty: false,
     // table_extensions: for each table (by its name and program), what was last chosen for each
     // of its extensions, by the file the table lists it under: { on, text }
-    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false, language: 'system' },
+    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', ui_font: 'default', mono_font: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false, language: 'system' },
     systemLocale: 'en-US',
     i18nStrings: null,
     i18nWarnings: [],
@@ -429,6 +429,8 @@
     return {
       theme_mode: mode,
       color_theme: sanitizeColorTheme(M.settings.color_theme),
+      ui_font: M.settings.ui_font || 'default',
+      mono_font: M.settings.mono_font || 'default',
       boost_contrast: !!M.settings.boost_contrast,
       backdrop_blur: !!M.settings.backdrop_blur,
       resolved_theme: dark ? 'dark' : 'light',
@@ -980,6 +982,8 @@
       on_top: M.settings.on_top,
       theme_mode: M.settings.theme_mode,
       color_theme: sanitizeColorTheme(M.settings.color_theme),
+      ui_font: M.settings.ui_font || 'default',
+      mono_font: M.settings.mono_font || 'default',
       boost_contrast: !!M.settings.boost_contrast,
       backdrop_blur: !!M.settings.backdrop_blur,
       language: sanitizeConfigLanguage(M.settings.language),
@@ -1008,7 +1012,16 @@
       const payload = i18nBootPayload();
       return mode === 'english' ? 'caelbit-en-US.json' : `caelbit-${payload.active_locale}.json`;
     },
-    settings_set_appearance: ({ theme_mode, color_theme, boost_contrast, backdrop_blur }) => {
+    fonts_get_user: () => ({ generation: 1, families: [], faces: [], warnings: [] }),
+    fonts_list_system: () => ({ all: ['Arial', 'Consolas', 'Segoe UI'], monospace: ['Cascadia Mono', 'Consolas'] }),
+    fonts_reload: () => {
+      M.calls.push({ cmd: 'fonts_reload' });
+      return { generation: 2, families: [], faces: [], warnings: [] };
+    },
+    fonts_open_folder: () => {
+      M.calls.push({ cmd: 'fonts_open_folder' });
+    },
+    settings_set_appearance: ({ theme_mode, color_theme, boost_contrast, backdrop_blur, ui_font, mono_font }) => {
       if (!['system', 'light', 'dark'].includes(theme_mode)) {
         throw `unknown variant \`${theme_mode}\`, expected one of \`system\`, \`light\`, \`dark\``;
       }
@@ -1016,12 +1029,16 @@
       M.settings.color_theme = sanitizeColorTheme(color_theme);
       M.settings.boost_contrast = !!boost_contrast;
       M.settings.backdrop_blur = !!backdrop_blur;
+      if (typeof ui_font === 'string') M.settings.ui_font = ui_font;
+      if (typeof mono_font === 'string') M.settings.mono_font = mono_font;
       M.calls.push({
         cmd: 'settings_set_appearance',
         theme_mode: M.settings.theme_mode,
         color_theme: M.settings.color_theme,
         boost_contrast: M.settings.boost_contrast,
         backdrop_blur: M.settings.backdrop_blur,
+        ui_font: M.settings.ui_font,
+        mono_font: M.settings.mono_font,
       });
       return appearanceSyncOut();
     },

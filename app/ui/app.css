@@ -718,6 +718,10 @@ table.entries td.notes {
   font-size: 12px;
 }
 
+table.entries td.keys {
+  padding-inline: 6px;
+}
+
 table.entries td.c-frz,
 table.entries th.c-frz {
   width: 58px;

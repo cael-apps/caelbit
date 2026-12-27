@@ -787,11 +787,25 @@ fn lenient_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D:
     }
 }
 
+fn default_font_pref() -> String {
+    cael_core::fonts::FONT_VALUE_DEFAULT.to_string()
+}
+
+fn lenient_font_pref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let any: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    match any {
+        serde_json::Value::String(s) => Ok(cael_core::fonts::sanitize_font_pref(&s)),
+        _ => Ok(default_font_pref()),
+    }
+}
+
 /// Synchronized window appearance state returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AppearanceSyncOut {
     pub theme_mode: ThemeMode,
     pub color_theme: String,
+    pub ui_font: String,
+    pub mono_font: String,
     pub boost_contrast: bool,
     pub backdrop_blur: bool,
     /// Resolved concrete polarity: strictly `"light"` or `"dark"`.
@@ -859,6 +873,12 @@ pub struct Settings {
     /// Display language preference ("system" or canonical BCP 47 tag).
     #[serde(default = "default_language", deserialize_with = "lenient_language")]
     pub language: String,
+    /// UI font preference ("default", "system", or sanitized font family name).
+    #[serde(default = "default_font_pref", deserialize_with = "lenient_font_pref")]
+    pub ui_font: String,
+    /// Monospace font preference ("default", "system", or sanitized font family name).
+    #[serde(default = "default_font_pref", deserialize_with = "lenient_font_pref")]
+    pub mono_font: String,
     /// Last restored window geometry in physical pixels (omitted from frontend state payload).
     #[serde(default, deserialize_with = "lenient")]
     pub window_geometry: Option<WindowGeometry>,
@@ -905,6 +925,8 @@ impl Default for Settings {
             gpu_acceleration: false,
             show_ram_metrics: false,
             language: default_language(),
+            ui_font: default_font_pref(),
+            mono_font: default_font_pref(),
             window_geometry: None,
         }
     }

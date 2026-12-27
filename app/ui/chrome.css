@@ -1099,6 +1099,16 @@ html[data-backdrop-blur="on"] #drop-overlay {
   line-height: 1.4;
 }
 
+.prefs-font-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.prefs-fonts-section {
+  gap: 8px;
+}
+
 .prefs-actions-row {
   display: flex;
   flex-wrap: wrap;

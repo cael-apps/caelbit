@@ -27,6 +27,12 @@ CaelBit uses pure vanilla HTML, CSS, and JavaScript (`app/ui/`) with zero embedd
 | `base64` | `0.22.1` | MIT OR Apache-2.0 | Bearer token encoding |
 | `dirs` | `7.0.0` | MIT OR Apache-2.0 | Standard OS config and local data directory discovery |
 
+## Bundled Fonts (`app/ui/fonts/`)
+
+| Font Family | Files | License | Source |
+| --- | --- | --- | --- |
+| Atkinson Hyperlegible Next & Atkinson Hyperlegible Mono | `AtkinsonHyperlegibleNext-Variable.woff2`, `AtkinsonHyperlegibleNext-Italic-Variable.woff2`, `AtkinsonHyperlegibleMono-Variable.woff2`, `AtkinsonHyperlegibleMono-Italic-Variable.woff2` | SIL Open Font License 1.1 (`app/ui/fonts/OFL.txt`, <https://openfontlicense.org/>) | Braille Institute (<https://github.com/googlefonts/atkinson-hyperlegible-next> / `cael-kit`) |
+
 ## Release Packaging Tooling (Build-Time Only)
 
 | Tool | Version | License | Purpose |

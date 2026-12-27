@@ -34,6 +34,507 @@
   let cleanupTabDrag = null;
   let suppressTabClickUntil = 0;
 
+  // Shared font system state & constants
+  const FONT_STACKS = {
+    DEFAULT_UI:
+      '"Atkinson Hyperlegible Next", "Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif',
+    SYSTEM_UI: '"Segoe UI Variable", "Segoe UI", system-ui, -apple-system, sans-serif',
+    SERIF: '"Georgia", "Cambria", "Times New Roman", serif',
+    DEFAULT_MONO:
+      '"Atkinson Hyperlegible Mono", "Cascadia Mono", "Consolas", "Courier New", monospace',
+    SYSTEM_MONO: '"Cascadia Mono", "Consolas", "Courier New", monospace',
+  };
+  const MAX_FONT_FAMILY_LEN = 100;
+  const loadedUserFontFaces = [];
+  const USER_FONT_ID_RE = /^[a-z0-9-]+$/;
+  const FONT_WEIGHT_RE = /^[0-9]{3}(?: [0-9]{3})?$/;
+  const SAFE_FONT_URL_PREFIX_RE =
+    /^(?:https?:\/\/[a-z0-9.-]+(?::[0-9]+)?|[a-z][a-z0-9+.-]*:\/\/[a-z0-9.-]+)$/i;
+  const FORBIDDEN_FONT_CHARS_RE = /[;{}\\"'<>`]/;
+  const BIDI_CONTROL_RE = /[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/g;
+
+  function stripControlChars(str) {
+    let out = "";
+    for (let i = 0; i < str.length; i += 1) {
+      const code = str.charCodeAt(i);
+      if (code >= 0x20 && code !== 0x7f) {
+        out += str[i];
+      }
+    }
+    return out;
+  }
+
+  function sanitizeFontFamily(raw) {
+    if (typeof raw !== "string") return null;
+    const cleaned = stripControlChars(
+      raw.replace(BIDI_CONTROL_RE, "").replace(/\s+/g, " "),
+    ).trim();
+    if (!cleaned) return null;
+    if (Array.from(cleaned).length > MAX_FONT_FAMILY_LEN) return null;
+    if (FORBIDDEN_FONT_CHARS_RE.test(cleaned)) return null;
+    if (cleaned.includes("/*") || cleaned.includes("*/")) return null;
+    return cleaned;
+  }
+
+  function resolveFontStack(value, kind) {
+    const mode = kind === "mono" ? "mono" : kind === "content" ? "content" : "ui";
+    const raw = typeof value === "string" ? value.trim() : "";
+    const lower = raw.toLowerCase();
+    if (!raw || lower === "default") return null;
+    if (lower === "system") {
+      return mode === "mono" ? FONT_STACKS.SYSTEM_MONO : FONT_STACKS.SYSTEM_UI;
+    }
+    if (mode === "content" && lower === "serif") {
+      return FONT_STACKS.SERIF;
+    }
+    if (mode === "content" && lower === "monospace") {
+      return FONT_STACKS.SYSTEM_MONO;
+    }
+    const clean = sanitizeFontFamily(raw);
+    if (!clean) return null;
+    const fallback = mode === "mono" ? FONT_STACKS.SYSTEM_MONO : FONT_STACKS.SYSTEM_UI;
+    return `${JSON.stringify(clean)}, ${fallback}`;
+  }
+
+  function setOrRemoveCssVar(style, name, value) {
+    if (value) {
+      style.setProperty(name, value);
+    } else {
+      style.removeProperty(name);
+    }
+  }
+
+  function applyFontPreferences(opts = {}) {
+    const root =
+      opts.root && opts.root.style
+        ? opts.root
+        : typeof document !== "undefined"
+          ? document.documentElement
+          : null;
+    if (!root || !root.style) return;
+    const style = root.style;
+    const uiStack = resolveFontStack(opts.uiFont, "ui");
+    const monoStack = resolveFontStack(opts.monoFont, "mono");
+
+    if (opts.separateContentFont === true) {
+      const contentStack = resolveFontStack(opts.contentFont, "content");
+      setOrRemoveCssVar(style, "--ui-font", uiStack);
+      setOrRemoveCssVar(style, "--body-font", contentStack);
+      setOrRemoveCssVar(style, "--content-font", contentStack);
+    } else {
+      setOrRemoveCssVar(style, "--ui-font", uiStack);
+      setOrRemoveCssVar(style, "--body-font", uiStack);
+      setOrRemoveCssVar(style, "--content-font", uiStack);
+    }
+    setOrRemoveCssVar(style, "--code-font", monoStack);
+  }
+
+  function syncUserFontFaces(faces, opts = {}) {
+    if (
+      typeof document === "undefined" ||
+      !document.fonts ||
+      typeof FontFace !== "function"
+    ) {
+      return;
+    }
+    while (loadedUserFontFaces.length > 0) {
+      const prev = loadedUserFontFaces.pop();
+      try {
+        document.fonts.delete(prev);
+      } catch (_err) {
+        // Ignore fonts already removed by the browser.
+      }
+    }
+    if (!Array.isArray(faces) || faces.length === 0) return;
+
+    const rawPrefix = typeof opts.urlPrefix === "string" ? opts.urlPrefix.trim().replace(/\/+$/, "") : "";
+    const prefix = rawPrefix && SAFE_FONT_URL_PREFIX_RE.test(rawPrefix) ? rawPrefix : "";
+
+    faces.forEach((entry) => {
+      if (!entry || typeof entry !== "object") return;
+      const id = typeof entry.id === "string" ? entry.id : "";
+      if (!id || id.length > 64 || !USER_FONT_ID_RE.test(id)) return;
+      const family = sanitizeFontFamily(entry.family);
+      if (!family) return;
+      const fmt =
+        entry.format === "woff2"
+          ? "woff2"
+          : entry.format === "truetype" || entry.format === "ttf"
+            ? "truetype"
+            : entry.format === "opentype" || entry.format === "otf"
+              ? "opentype"
+              : null;
+      if (!fmt) return;
+      const style = entry.style === "italic" ? "italic" : "normal";
+      const weight =
+        typeof entry.weight === "string" && FONT_WEIGHT_RE.test(entry.weight.trim())
+          ? entry.weight.trim()
+          : "100 900";
+      const url = `${prefix}/cael/user-fonts/${id}`;
+      try {
+        const ff = new FontFace(
+          JSON.stringify(family),
+          `url("${url}") format("${fmt}")`,
+          { weight, style, display: "swap" },
+        );
+        document.fonts.add(ff);
+        loadedUserFontFaces.push(ff);
+        if (typeof ff.load === "function") {
+          ff.load().catch(() => {});
+        }
+      } catch (_err) {
+        // Skip invalid font declarations without interrupting the UI.
+      }
+    });
+  }
+
+  function makeLocaleCollator() {
+    const locale = window.CaelI18n?.getLocale?.() || "en-US";
+    if (typeof Intl !== "undefined" && typeof Intl.Collator === "function") {
+      try {
+        return new Intl.Collator(locale, { sensitivity: "base", numeric: true });
+      } catch (_err) {
+        return null;
+      }
+    }
+    return null;
+  }
+
+  function sortFontNames(names, collator) {
+    const seen = new Set();
+    const out = [];
+    if (!Array.isArray(names)) return out;
+    names.forEach((raw) => {
+      const clean = sanitizeFontFamily(raw);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      out.push(clean);
+    });
+    out.sort((a, b) => (collator ? collator.compare(a, b) : a.localeCompare(b)));
+    return out;
+  }
+
+  function normalizeFontPrefValue(raw, allowContentPresets) {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    const lower = trimmed.toLowerCase();
+    if (!trimmed || lower === "default") return "default";
+    if (lower === "system") return "system";
+    if (allowContentPresets && lower === "serif") return "serif";
+    if (allowContentPresets && lower === "monospace") return "monospace";
+    return sanitizeFontFamily(trimmed) || "default";
+  }
+
+  function appendOption(parent, value, label) {
+    const opt = document.createElement("option");
+    opt.value = value;
+    opt.textContent = label;
+    parent.appendChild(opt);
+  }
+
+  function populateFontSelect(selectEl, kind, currentValue, state) {
+    const allowContentPresets = kind === "content";
+    const isMono = kind === "mono";
+    const normalized = normalizeFontPrefValue(currentValue, allowContentPresets);
+    const collator = makeLocaleCollator();
+
+    selectEl.textContent = "";
+
+    appendOption(
+      selectEl,
+      "default",
+      isMono
+        ? tr("common.prefs.font.default_mono", "Default (Atkinson Hyperlegible Mono)")
+        : tr("common.prefs.font.default_ui", "Default (Atkinson Hyperlegible Next)"),
+    );
+    appendOption(
+      selectEl,
+      "system",
+      tr("common.prefs.font.system_default", "System Default"),
+    );
+
+    if (allowContentPresets) {
+      appendOption(selectEl, "serif", tr("common.prefs.font.preset_serif", "Serif"));
+      appendOption(
+        selectEl,
+        "monospace",
+        tr("common.prefs.font.preset_monospace", "Monospace"),
+      );
+    }
+
+    const customList = sortFontNames(state.userFonts?.families, collator);
+    const customKeys = new Set(customList.map((n) => n.toLowerCase()));
+    if (customList.length > 0) {
+      const grp = document.createElement("optgroup");
+      grp.label = tr("common.prefs.font.group_custom", "Custom Fonts");
+      customList.forEach((name) => {
+        appendOption(grp, name, name);
+      });
+      selectEl.appendChild(grp);
+    }
+
+    if (state.loadingSystemFonts && !state.systemFonts) {
+      const loadingOpt = document.createElement("option");
+      loadingOpt.value = "__loading__";
+      loadingOpt.disabled = true;
+      loadingOpt.textContent = tr("common.prefs.font.loading", "Loading installed fonts…");
+      selectEl.appendChild(loadingOpt);
+    } else if (state.systemFonts) {
+      const allSorted = sortFontNames(state.systemFonts.all, collator).filter(
+        (n) => !customKeys.has(n.toLowerCase()),
+      );
+      if (isMono) {
+        const monoSorted = sortFontNames(state.systemFonts.monospace, collator).filter(
+          (n) => !customKeys.has(n.toLowerCase()),
+        );
+        const monoKeys = new Set(monoSorted.map((n) => n.toLowerCase()));
+        if (monoSorted.length > 0) {
+          const grp = document.createElement("optgroup");
+          grp.label = tr("common.prefs.font.group_monospace", "Monospace Fonts");
+          monoSorted.forEach((name) => {
+            appendOption(grp, name, name);
+          });
+          selectEl.appendChild(grp);
+        }
+        const otherSorted = allSorted.filter((n) => !monoKeys.has(n.toLowerCase()));
+        if (otherSorted.length > 0) {
+          const grp = document.createElement("optgroup");
+          grp.label = tr("common.prefs.font.group_other_installed", "Other Installed Fonts");
+          otherSorted.forEach((name) => {
+            appendOption(grp, name, name);
+          });
+          selectEl.appendChild(grp);
+        }
+      } else if (allSorted.length > 0) {
+        const grp = document.createElement("optgroup");
+        grp.label = tr("common.prefs.font.group_installed", "Installed Fonts");
+        allSorted.forEach((name) => {
+          appendOption(grp, name, name);
+        });
+        selectEl.appendChild(grp);
+      }
+    }
+
+    const match = Array.from(selectEl.options).find(
+      (opt) => !opt.disabled && opt.value.toLowerCase() === normalized.toLowerCase(),
+    );
+    if (match) {
+      selectEl.value = match.value;
+    } else if (
+      normalized !== "default" &&
+      normalized !== "system" &&
+      !(allowContentPresets && (normalized === "serif" || normalized === "monospace"))
+    ) {
+      appendOption(selectEl, normalized, normalized);
+      selectEl.value = normalized;
+    } else {
+      selectEl.value = "default";
+    }
+  }
+
+  function renderFontWarnings(container, warnings) {
+    container.textContent = "";
+    const list = Array.isArray(warnings) ? warnings : [];
+    if (list.length === 0) {
+      container.classList.add("hidden");
+      return;
+    }
+    container.classList.remove("hidden");
+    const title = document.createElement("strong");
+    title.textContent = tr("common.prefs.font.warnings_title", "Font warnings");
+    container.appendChild(title);
+    const ul = document.createElement("ul");
+    list.forEach((w) => {
+      if (!w || typeof w !== "object") return;
+      const li = document.createElement("li");
+      const safeFile =
+        typeof w.file === "string"
+          ? stripControlChars(w.file.replace(BIDI_CONTROL_RE, "")).slice(0, 128)
+          : "";
+      const safeMsg =
+        typeof w.message === "string"
+          ? stripControlChars(w.message.replace(BIDI_CONTROL_RE, ""))
+          : "";
+      if (safeFile) {
+        const span = document.createElement("span");
+        span.className = "cael-ltr-isolate";
+        span.textContent = safeFile;
+        li.appendChild(span);
+        li.appendChild(document.createTextNode(": "));
+      }
+      li.appendChild(document.createTextNode(safeMsg));
+      ul.appendChild(li);
+    });
+    container.appendChild(ul);
+  }
+
+  function buildFontPrefsSection(opts = {}) {
+    const showContentFont = Boolean(opts.showContentFont);
+    const state = {
+      uiFont: normalizeFontPrefValue(opts.uiFont, false),
+      contentFont: normalizeFontPrefValue(opts.contentFont, true),
+      monoFont: normalizeFontPrefValue(opts.monoFont, false),
+      systemFonts: opts.systemFonts || null,
+      userFonts: opts.userFonts || null,
+      loadingSystemFonts: Boolean(opts.loadingSystemFonts),
+    };
+
+    const section = document.createElement("div");
+    section.className = "prefs-row prefs-fonts-section";
+
+    const heading = document.createElement("h3");
+    heading.className = "prefs-section-title";
+    heading.textContent = tr("common.prefs.font.heading", "Fonts");
+    section.appendChild(heading);
+
+    const makeRow = (id, labelText, kind, initialVal, onChange) => {
+      const wrap = document.createElement("div");
+      wrap.className = "prefs-font-field";
+      const lbl = document.createElement("label");
+      lbl.className = "prefs-row-label";
+      lbl.setAttribute("for", id);
+      lbl.textContent = labelText;
+      const sel = document.createElement("select");
+      sel.id = id;
+      sel.className = "pop-select";
+      sel.setAttribute(`data-pref-font-${kind}`, "select");
+      populateFontSelect(sel, kind, initialVal, state);
+      sel.addEventListener("change", () => {
+        const val = sel.value || "default";
+        if (kind === "ui") state.uiFont = val;
+        else if (kind === "content") state.contentFont = val;
+        else state.monoFont = val;
+        if (!opts.controlled && typeof onChange === "function") {
+          onChange(val);
+        }
+      });
+      wrap.appendChild(lbl);
+      wrap.appendChild(sel);
+      section.appendChild(wrap);
+      return sel;
+    };
+
+    const uiSelect = makeRow(
+      "pref-ui-font",
+      tr("common.prefs.font.ui_label", "UI Font"),
+      "ui",
+      state.uiFont,
+      opts.onUiFontChange,
+    );
+    const contentSelect = showContentFont
+      ? makeRow(
+          "pref-content-font",
+          tr("common.prefs.font.content_label", "Content / Reading Font"),
+          "content",
+          state.contentFont,
+          opts.onContentFontChange,
+        )
+      : null;
+    const monoSelect = makeRow(
+      "pref-mono-font",
+      tr("common.prefs.font.mono_label", "Monospace Font"),
+      "mono",
+      state.monoFont,
+      opts.onMonoFontChange,
+    );
+
+    const desc = document.createElement("p");
+    desc.className = "prefs-desc";
+    desc.textContent = tr(
+      "common.prefs.font.description",
+      "Drop .woff2, .ttf, or .otf files into your fonts folder to use portable custom fonts.",
+    );
+    section.appendChild(desc);
+
+    const actions = document.createElement("div");
+    actions.className = "prefs-actions-row";
+
+    const openBtn = document.createElement("button");
+    openBtn.id = "btn-fonts-open-folder";
+    openBtn.className = "about-btn";
+    openBtn.type = "button";
+    openBtn.textContent = tr("common.prefs.font.open_folder", "Open Fonts Folder");
+    openBtn.addEventListener("click", () => {
+      if (typeof opts.onOpenFontsFolder === "function") {
+        opts.onOpenFontsFolder();
+      } else {
+        postIpcFallback("open_fonts_folder", {});
+      }
+    });
+    actions.appendChild(openBtn);
+
+    const reloadBtn = document.createElement("button");
+    reloadBtn.id = "btn-fonts-reload";
+    reloadBtn.className = "about-btn";
+    reloadBtn.type = "button";
+    reloadBtn.textContent = tr("common.prefs.font.reload", "Reload Fonts");
+    reloadBtn.addEventListener("click", () => {
+      if (typeof opts.onReloadFonts === "function") {
+        opts.onReloadFonts();
+      } else {
+        postIpcFallback("reload_fonts", {});
+      }
+      if (!opts.deferReloadStatus) {
+        status.textContent = tr("common.prefs.font.reloaded", "Fonts reloaded.");
+      }
+    });
+    actions.appendChild(reloadBtn);
+
+    section.appendChild(actions);
+
+    const status = document.createElement("div");
+    status.id = "pref-fonts-status";
+    status.className = "prefs-notice";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    section.appendChild(status);
+
+    const warnBox = document.createElement("div");
+    warnBox.id = "pref-fonts-warnings";
+    warnBox.className = "prefs-notice warn hidden";
+    warnBox.setAttribute("role", "status");
+    renderFontWarnings(warnBox, state.userFonts?.warnings);
+    section.appendChild(warnBox);
+
+    return {
+      element: section,
+      getUiFont: () => uiSelect.value || "default",
+      getContentFont: () => (contentSelect ? contentSelect.value || "default" : "default"),
+      getMonoFont: () => monoSelect.value || "default",
+      updateLists: (next = {}) => {
+        if (Object.hasOwn(next, "systemFonts")) state.systemFonts = next.systemFonts;
+        if (Object.hasOwn(next, "userFonts")) state.userFonts = next.userFonts;
+        if (Object.hasOwn(next, "loadingSystemFonts")) {
+          state.loadingSystemFonts = Boolean(next.loadingSystemFonts);
+        }
+        if (typeof next.uiFont === "string") state.uiFont = normalizeFontPrefValue(next.uiFont, false);
+        else state.uiFont = uiSelect.value || state.uiFont;
+        if (contentSelect) {
+          if (typeof next.contentFont === "string") {
+            state.contentFont = normalizeFontPrefValue(next.contentFont, true);
+          } else {
+            state.contentFont = contentSelect.value || state.contentFont;
+          }
+        }
+        if (typeof next.monoFont === "string") {
+          state.monoFont = normalizeFontPrefValue(next.monoFont, false);
+        } else {
+          state.monoFont = monoSelect.value || state.monoFont;
+        }
+        populateFontSelect(uiSelect, "ui", state.uiFont, state);
+        if (contentSelect) {
+          populateFontSelect(contentSelect, "content", state.contentFont, state);
+        }
+        populateFontSelect(monoSelect, "mono", state.monoFont, state);
+        renderFontWarnings(warnBox, state.userFonts?.warnings);
+        if (typeof next.statusMessage === "string") {
+          status.textContent = next.statusMessage;
+        }
+      },
+    };
+  }
+
   function escapeHtml(str) {
     return String(str)
       .replace(/&/g, "&amp;")
@@ -1135,6 +1636,7 @@
     });
     aboutState = opts;
     const OFFICIAL_MIT_LICENSE_URL = "https://opensource.org/license/mit";
+    const OFFICIAL_OFL_LICENSE_URL = "https://openfontlicense.org/";
     const name = String(opts.name || "CaelApp");
     const ver = String(opts.version || "0.1.0");
     const desc = String(opts.description || "");
@@ -1161,10 +1663,14 @@
       opts.showLicenseButton === true && licenseUrl
         ? `<button class="about-btn" id="btn-about-license" type="button">${escapeHtml(licenseLabel)}</button>`
         : "";
+    const oflLinkHtml = `<a class="about-license-link" id="link-about-ofl" href="${escapeHtml(OFFICIAL_OFL_LICENSE_URL)}">SIL OFL 1.1</a>`;
+    const fontsCreditTemplate = escapeHtml(
+      tr("common.about.fonts_credit", "Fonts: Atkinson Hyperlegible ({license})"),
+    ).replace("{license}", oflLinkHtml);
     const creditsHtml =
       typeof opts.credits === "string" && opts.credits.trim().length > 0
         ? escapeHtml(opts.credits)
-        : `<a class="about-license-link" id="link-about-license" href="${escapeHtml(licenseUrl)}">${escapeHtml(mitLabel)}</a>`;
+        : `<a class="about-license-link" id="link-about-license" href="${escapeHtml(licenseUrl)}">${escapeHtml(mitLabel)}</a> · ${fontsCreditTemplate}`;
 
     modal.classList.add("cael-modal-backdrop");
     modal.setAttribute("role", "dialog");
@@ -1210,6 +1716,10 @@
     modal.querySelector("#link-about-license")?.addEventListener("click", (e) => {
       e.preventDefault();
       openUrl(licenseUrl);
+    });
+    modal.querySelector("#link-about-ofl")?.addEventListener("click", (e) => {
+      e.preventDefault();
+      openUrl(OFFICIAL_OFL_LICENSE_URL);
     });
     modal.querySelector("#btn-check-updates")?.addEventListener("click", () => {
       if (updateCheckInFlight || Date.now() < updateCooldownUntil) return;
@@ -2555,6 +3065,12 @@
     openPrefsModal,
     closePrefsModal,
     buildLanguagePrefsCategory,
+    FONT_STACKS,
+    sanitizeFontFamily,
+    resolveFontStack,
+    applyFontPreferences,
+    syncUserFontFaces,
+    buildFontPrefsSection,
     openAboutModal,
     setUpdateResult,
     closeAboutModal,

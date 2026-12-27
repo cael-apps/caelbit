@@ -9,6 +9,7 @@
       "app/ui/chrome.css",
       "app/ui/chrome.js",
       "app/ui/i18n.js",
+      "app/ui/fonts.css",
       "app/ui/themes/*.css"
     ]
   },

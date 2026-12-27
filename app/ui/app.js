@@ -4004,6 +4004,18 @@
     }
   }
 
+  let cachedSystemFonts = null;
+  let loadingSystemFonts = false;
+  let cachedUserFonts = { generation: 0, families: [], faces: [], warnings: [] };
+  let activeFontPrefsApi = null;
+
+  function userFontOrigin() {
+    const orig = typeof window !== 'undefined' && window.location ? window.location.origin : '';
+    if (orig === 'http://tauri.localhost') return 'http://caelfont.localhost';
+    if (orig === 'tauri://localhost') return 'caelfont://localhost';
+    return '';
+  }
+
   function applyAppearance(ap) {
     if (!ap) return;
     const mode = THEME_CYCLE.includes(ap.theme_mode) ? ap.theme_mode : 'system';
@@ -4018,11 +4030,17 @@
     S.appearance = {
       theme_mode: mode,
       color_theme: colorTheme,
+      ui_font: typeof ap.ui_font === 'string' && ap.ui_font.trim() ? ap.ui_font.trim() : 'default',
+      mono_font: typeof ap.mono_font === 'string' && ap.mono_font.trim() ? ap.mono_font.trim() : 'default',
       boost_contrast: boostContrast,
       backdrop_blur: backdropBlur,
       resolved_theme: resolved,
       system_dark: systemDark,
     };
+    window.CaelUI?.applyFontPreferences({
+      uiFont: S.appearance.ui_font,
+      monoFont: S.appearance.mono_font,
+    });
     const root = document.documentElement;
     root.dataset.theme = resolved;
     root.dataset.colorTheme = colorTheme;
@@ -4218,6 +4236,13 @@
     let st, claude;
     try {
       await loadThemes();
+    try {
+      const uf = await invoke('fonts_get_user');
+      if (uf && typeof uf === 'object') {
+        cachedUserFonts = uf;
+        window.CaelUI?.syncUserFontFaces(cachedUserFonts.faces, { urlPrefix: userFontOrigin() });
+      }
+    } catch { /* ignore when unavailable */ }
       st = await invoke('settings_get');
       claude = await invoke('claude_get');
     } catch (e) {
@@ -4241,6 +4266,8 @@
       extOnOpen: EXT_ON_OPEN_DEFS.some(([k]) => k === st.extensions_on_open) ? st.extensions_on_open : 'ask',
       themeMode: THEME_CYCLE.includes(st.theme_mode) ? st.theme_mode : 'system',
       colorTheme: orderedThemeList().some(t => t.id === sanitizeColorTheme(st.color_theme)) ? sanitizeColorTheme(st.color_theme) : 'default',
+      uiFont: typeof st.ui_font === 'string' && st.ui_font.trim() ? st.ui_font.trim() : 'default',
+      monoFont: typeof st.mono_font === 'string' && st.mono_font.trim() ? st.mono_font.trim() : 'default',
       boostContrast: st.boost_contrast ? 'on' : 'off',
       backdropBlur: st.backdrop_blur ? 'on' : 'off',
       gpuAccel: st.gpu_acceleration ? 'on' : 'off',
@@ -4271,6 +4298,8 @@
         extOnOpen: currentControls.extOnOpen.value,
         themeMode: currentControls.getThemeMode(),
         colorTheme: currentControls.colorTheme.value,
+        uiFont: activeFontPrefsApi ? activeFontPrefsApi.getUiFont() : state.uiFont,
+        monoFont: activeFontPrefsApi ? activeFontPrefsApi.getMonoFont() : state.monoFont,
         boostContrast: currentControls.boostContrast.value,
         backdropBlur: currentControls.backdropBlur.value,
         gpuAccel: currentControls.gpuAccel.value,
@@ -4385,6 +4414,45 @@
         ramMetrics,
       };
 
+      if (!cachedSystemFonts && !loadingSystemFonts) {
+        loadingSystemFonts = true;
+        invoke('fonts_list_system').then(list => {
+          cachedSystemFonts = list && typeof list === 'object' ? list : { all: [], monospace: [] };
+          loadingSystemFonts = false;
+          activeFontPrefsApi?.updateLists({ systemFonts: cachedSystemFonts, loadingSystemFonts: false });
+        }).catch(() => {
+          loadingSystemFonts = false;
+          activeFontPrefsApi?.updateLists({ systemFonts: { all: [], monospace: [] }, loadingSystemFonts: false });
+        });
+      }
+      activeFontPrefsApi = window.CaelUI && typeof window.CaelUI.buildFontPrefsSection === 'function'
+        ? window.CaelUI.buildFontPrefsSection({
+            controlled: true,
+            deferReloadStatus: true,
+            uiFont: state.uiFont,
+            monoFont: state.monoFont,
+            systemFonts: cachedSystemFonts,
+            userFonts: cachedUserFonts,
+            loadingSystemFonts,
+            onOpenFontsFolder: () => {
+              invoke('fonts_open_folder').catch(fail);
+            },
+            onReloadFonts: async () => {
+              try {
+                const next = await invoke('fonts_reload');
+                cachedUserFonts = next && typeof next === 'object' ? next : cachedUserFonts;
+                window.CaelUI?.syncUserFontFaces(cachedUserFonts.faces, { urlPrefix: userFontOrigin() });
+                activeFontPrefsApi?.updateLists({
+                  userFonts: cachedUserFonts,
+                  statusMessage: tStr('common.prefs.font.reloaded', null, 'Fonts reloaded.'),
+                });
+              } catch (e) {
+                fail(e);
+              }
+            },
+          })
+        : null;
+
       const categories = [
         {
           id: 'appearance',
@@ -4395,6 +4463,7 @@
               h('div', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.theme_mode', null, 'Theme mode') }), themeModeGroup),
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.color_theme', null, 'Color theme') }), colorTheme),
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.boost_contrast', null, 'Boost UI contrast') }), boostContrast)),
+            activeFontPrefsApi ? activeFontPrefsApi.element : null,
             h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_keys', null, 'Switch quickly between System, Light, and Dark with Ctrl+Shift+T, or pick any theme with Ctrl+K.') }),
             h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_custom', null, "Custom themes (*.css with /* @name: ... */) and custom.css can be placed in CaelBit's config folder (max 2 MB each).") })),
         },
@@ -4596,6 +4665,7 @@
       onClose: () => {
         activePrefsState = null;
         currentControls = null;
+        activeFontPrefsApi = null;
       },
       buttons: [
         { label: tStr('common.dialog.cancel', null, 'Cancel') },
@@ -4617,6 +4687,8 @@
               color_theme: snap.colorTheme,
               boost_contrast: snap.boostContrast === 'on',
               backdrop_blur: snap.backdropBlur === 'on',
+              ui_font: snap.uiFont || 'default',
+              mono_font: snap.monoFont || 'default',
             });
             applyAppearance(sync);
             startTableRefresh(refresh_ms);
@@ -4745,6 +4817,17 @@
       e.preventDefault();
       confirmExternalLink(mitUrl, mitLabel);
     });
+    const oflUrl = 'https://openfontlicense.org/';
+    const oflLink = h('a', { id: 'link-about-ofl', class: 'about-license-link', href: oflUrl, text: 'SIL OFL 1.1' });
+    oflLink.addEventListener('click', e => {
+      e.preventDefault();
+      confirmExternalLink(oflUrl, 'SIL OFL 1.1');
+    });
+    const fontsCreditParts = tStr('common.about.fonts_credit', null, 'Fonts: Atkinson Hyperlegible ({license})').split('{license}');
+    const fontsCreditNodes = [document.createTextNode(' · ')];
+    fontsCreditNodes.push(document.createTextNode(fontsCreditParts[0] || ''));
+    fontsCreditNodes.push(oflLink);
+    if (fontsCreditParts[1]) fontsCreditNodes.push(document.createTextNode(fontsCreditParts[1]));
 
     activeAboutHandles = {
       checkBtn,
@@ -4803,7 +4886,7 @@
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,
-        h('div', { class: 'about-credits' }, mitLink)),
+        h('div', { class: 'about-credits' }, mitLink, ...fontsCreditNodes)),
       buttons: [],
       onClose: () => {
         stopUpdateCooldownTimer();
@@ -7014,6 +7097,13 @@
     try { settings = await invoke('settings_get'); } catch { /* the usual columns, the normal speed */ }
     S.gpuAcceleration = !!settings.gpu_acceleration;
     await loadThemes();
+    try {
+      const uf = await invoke('fonts_get_user');
+      if (uf && typeof uf === 'object') {
+        cachedUserFonts = uf;
+        window.CaelUI?.syncUserFontFaces(cachedUserFonts.faces, { urlPrefix: userFontOrigin() });
+      }
+    } catch { /* ignore when unavailable */ }
     try {
       const sync = await invoke('window_sync_theme');
       applyAppearance(sync);

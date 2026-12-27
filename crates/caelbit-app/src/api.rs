@@ -355,6 +355,10 @@ pub struct SettingsOut {
     pub show_ram_metrics: bool,
     /// display language preference ("system" or canonical BCP 47 tag)
     pub language: String,
+    /// UI font preference ("default", "system", or sanitized font family name)
+    pub ui_font: String,
+    /// Monospace font preference ("default", "system", or sanitized font family name)
+    pub mono_font: String,
 }
 
 const POINTER_FILE_KIND: &str = "caelbit-pointers";
@@ -2123,6 +2127,8 @@ impl AppState {
             gpu_acceleration: s.gpu_acceleration,
             show_ram_metrics: s.show_ram_metrics,
             language: cael_core::i18n::sanitize_config_language(&s.language),
+            ui_font: cael_core::fonts::sanitize_font_pref(&s.ui_font),
+            mono_font: cael_core::fonts::sanitize_font_pref(&s.mono_font),
         }
     }
 
@@ -2163,14 +2169,16 @@ impl AppState {
         true
     }
 
-    /// Update appearance settings (`theme_mode`, `color_theme`, `boost_contrast`, `backdrop_blur`),
-    /// save them, and return the normalized [`SettingsOut`].
+    /// Update appearance settings (`theme_mode`, `color_theme`, `boost_contrast`, `backdrop_blur`,
+    /// and optional `ui_font`/`mono_font`), save them, and return the normalized [`SettingsOut`].
     pub fn settings_set_appearance(
         &self,
         theme_mode: ThemeMode,
         color_theme: &str,
         boost_contrast: bool,
         backdrop_blur: bool,
+        ui_font: Option<String>,
+        mono_font: Option<String>,
     ) -> SettingsOut {
         let clean_theme = sanitize_color_theme(color_theme);
         {
@@ -2179,6 +2187,12 @@ impl AppState {
             s.color_theme = clean_theme;
             s.boost_contrast = boost_contrast;
             s.backdrop_blur = backdrop_blur;
+            if let Some(uf) = ui_font {
+                s.ui_font = cael_core::fonts::sanitize_font_pref(&uf);
+            }
+            if let Some(mf) = mono_font {
+                s.mono_font = cael_core::fonts::sanitize_font_pref(&mf);
+            }
         }
         self.save_settings();
         self.settings_get()
@@ -2920,20 +2934,58 @@ mod tests {
         let initial = state.settings_get();
         assert_eq!(initial.theme_mode, ThemeMode::System);
         assert_eq!(initial.color_theme, "default");
+        assert_eq!(initial.ui_font, "default");
+        assert_eq!(initial.mono_font, "default");
         assert!(!initial.boost_contrast);
         assert!(!initial.backdrop_blur);
 
-        let updated = state.settings_set_appearance(ThemeMode::Dark, "HIGH-CONTRAST", true, true);
+        let updated = state.settings_set_appearance(
+            ThemeMode::Dark,
+            "HIGH-CONTRAST",
+            true,
+            true,
+            Some("Inter".to_string()),
+            Some("Cascadia Mono".to_string()),
+        );
         assert_eq!(updated.theme_mode, ThemeMode::Dark);
         assert_eq!(updated.color_theme, "high-contrast");
+        assert_eq!(updated.ui_font, "Inter");
+        assert_eq!(updated.mono_font, "Cascadia Mono");
         assert!(updated.boost_contrast);
         assert!(updated.backdrop_blur);
 
-        let fallback = state.settings_set_appearance(ThemeMode::Light, "../evil", false, false);
+        // Passing None leaves existing font prefs untouched.
+        let keep_fonts =
+            state.settings_set_appearance(ThemeMode::Dark, "default", false, false, None, None);
+        assert_eq!(keep_fonts.ui_font, "Inter");
+        assert_eq!(keep_fonts.mono_font, "Cascadia Mono");
+
+        // Hostile CSS/HTML/BiDi font injections fall back cleanly to "default".
+        let fallback = state.settings_set_appearance(
+            ThemeMode::Light,
+            "../evil",
+            false,
+            false,
+            Some("Arial; background:url(x)".to_string()),
+            Some("Mono\u{202E}<script>".to_string()),
+        );
         assert_eq!(fallback.theme_mode, ThemeMode::Light);
         assert_eq!(fallback.color_theme, "default");
+        assert_eq!(fallback.ui_font, "default");
+        assert_eq!(fallback.mono_font, "default");
         assert!(!fallback.boost_contrast);
         assert!(!fallback.backdrop_blur);
+
+        let system = state.settings_set_appearance(
+            ThemeMode::System,
+            "default",
+            false,
+            false,
+            Some("system".to_string()),
+            Some("system".to_string()),
+        );
+        assert_eq!(system.ui_font, "system");
+        assert_eq!(system.mono_font, "system");
     }
 
     #[test]

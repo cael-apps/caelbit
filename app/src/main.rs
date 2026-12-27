@@ -321,6 +321,7 @@ fn record_window_geometry_event(window: &tauri::Window) {
 }
 
 pub(crate) mod platform {
+    use super::font_pref_css_stack;
     use caelbit_app::api::SettingsOut;
     use caelbit_app::state::{sanitize_color_theme, AppearanceSyncOut, ThemeMode};
     use std::sync::Mutex;
@@ -385,6 +386,8 @@ pub(crate) mod platform {
         AppearanceSyncOut {
             theme_mode: settings.theme_mode,
             color_theme,
+            ui_font: cael_core::fonts::sanitize_font_pref(&settings.ui_font),
+            mono_font: cael_core::fonts::sanitize_font_pref(&settings.mono_font),
             boost_contrast: settings.boost_contrast,
             backdrop_blur: settings.backdrop_blur,
             resolved_theme: if dark { "dark" } else { "light" }.to_string(),
@@ -419,6 +422,11 @@ pub(crate) mod platform {
         let user_css_json =
             serde_json::to_string(user_theme_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
         let custom_css_json = serde_json::to_string(custom_css).unwrap_or_else(|_| "\"\"".into());
+        let ui_font_stack = font_pref_css_stack(&sync.ui_font, false);
+        let mono_font_stack = font_pref_css_stack(&sync.mono_font, true);
+        let ui_font_json = serde_json::to_string(&ui_font_stack).unwrap_or_else(|_| "null".into());
+        let mono_font_json =
+            serde_json::to_string(&mono_font_stack).unwrap_or_else(|_| "null".into());
         format!(
             r#"(() => {{
   const r = document.documentElement;
@@ -428,6 +436,16 @@ pub(crate) mod platform {
   if ({contrast_bool}) r.dataset.contrast = 'high';
   else r.removeAttribute('data-contrast');
   r.dataset.backdropBlur = {blur_json};
+  const uiFont = {ui_font_json};
+  const monoFont = {mono_font_json};
+  if (uiFont) {{
+    r.style.setProperty('--ui-font', uiFont);
+    r.style.setProperty('--body-font', uiFont);
+    r.style.setProperty('--content-font', uiFont);
+  }}
+  if (monoFont) {{
+    r.style.setProperty('--code-font', monoFont);
+  }}
   const href = {href_json};
   const userCss = {user_css_json};
   const customCss = {custom_css_json};
@@ -880,6 +898,60 @@ pub(crate) mod platform {
     }
 }
 
+fn font_pref_css_stack(raw: &str, is_mono: bool) -> Option<String> {
+    let clean = cael_core::fonts::sanitize_font_pref(raw);
+    if clean == cael_core::fonts::FONT_VALUE_DEFAULT {
+        return None;
+    }
+    let fallback = if is_mono {
+        "\"Cascadia Mono\", \"Consolas\", \"Courier New\", monospace"
+    } else {
+        "\"Segoe UI Variable\", \"Segoe UI\", system-ui, -apple-system, sans-serif"
+    };
+    if clean == cael_core::fonts::FONT_VALUE_SYSTEM {
+        return Some(fallback.to_string());
+    }
+    let quoted = serde_json::to_string(&clean).ok()?;
+    Some(format!("{quoted}, {fallback}"))
+}
+
+fn caelfont_cors_origin() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "http://tauri.localhost"
+    } else {
+        "tauri://localhost"
+    }
+}
+
+fn build_caelfont_response(
+    req_path: &str,
+    user_fonts: &cael_core::fonts::UserFontStore,
+) -> tauri::http::Response<Vec<u8>> {
+    let clean = req_path.split('?').next().unwrap_or(req_path);
+    if let Some(id) = clean.strip_prefix(cael_core::fonts::USER_FONT_ROUTE_PREFIX) {
+        if cael_core::fonts::is_valid_user_font_id(id) {
+            if let Some((bytes, mime)) = user_fonts.get_asset(id) {
+                return tauri::http::Response::builder()
+                    .status(200)
+                    .header("Content-Type", mime)
+                    .header("Cache-Control", "no-store")
+                    .header("X-Content-Type-Options", "nosniff")
+                    .header("Access-Control-Allow-Origin", caelfont_cors_origin())
+                    .header("Vary", "Origin")
+                    .body(bytes.to_vec())
+                    .unwrap();
+            }
+        }
+    }
+    tauri::http::Response::builder()
+        .status(404)
+        .header("Content-Type", "text/plain; charset=utf-8")
+        .header("Cache-Control", "no-store")
+        .header("X-Content-Type-Options", "nosniff")
+        .body(b"Not Found".to_vec())
+        .unwrap()
+}
+
 fn main() {
     // Configure Linux WebKit compositing env BEFORE spawning any threads or initializing Tauri/GTK
     // (concurrent setenv/getenv across threads is POSIX UB). Only opt out of disabling compositing
@@ -911,6 +983,12 @@ fn main() {
     let ephemeral_dir_setup = Arc::clone(&ephemeral_dir_to_clean);
     let revealed_setup = Arc::clone(&revealed);
     let geom_saver_exit = Arc::clone(&geom_saver);
+    let user_fonts = Arc::new(cael_core::fonts::UserFontStore::new());
+    user_fonts.reload(
+        &i18n::CAELBIT_META.fonts_dir(),
+        &cael_core::app_meta::AppMeta::shared_fonts_dir(),
+    );
+    let proto_user_fonts = Arc::clone(&user_fonts);
 
     let app = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -918,7 +996,11 @@ fn main() {
         .manage(geom_saver)
         .manage(revealed)
         .manage(drops)
+        .manage(user_fonts)
         .manage(Arc::new(ClaudeConnection::new()))
+        .register_uri_scheme_protocol("caelfont", move |_ctx, req| {
+            build_caelfont_response(req.uri().path(), &proto_user_fonts)
+        })
         .setup(move |app| {
             // settings live in the user's app-data folder (%APPDATA%\Cael\CaelBit on Windows)
             if let Some(file) = caelbit_mcp::helper::default_settings_path() {
@@ -1206,6 +1288,10 @@ fn main() {
             commands::settings_set_extensions_on_open,
             commands::settings_set_columns,
             commands::settings_set_appearance,
+            commands::fonts_get_user,
+            commands::fonts_list_system,
+            commands::fonts_reload,
+            commands::fonts_open_folder,
             commands::i18n_get,
             commands::i18n_set_language,
             commands::i18n_reload,
@@ -1272,7 +1358,10 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_window_geometry, classify_drop_path, platform, DropKind, MonitorRect};
+    use super::{
+        build_caelfont_response, caelfont_cors_origin, clamp_window_geometry, classify_drop_path,
+        platform, DropKind, MonitorRect,
+    };
     use caelbit_app::state::{AppearanceSyncOut, ThemeMode, WindowGeometry};
     use std::path::Path;
 
@@ -1330,6 +1419,8 @@ mod tests {
         let sync = AppearanceSyncOut {
             theme_mode: ThemeMode::Dark,
             color_theme: "my-custom".to_string(),
+            ui_font: "default".to_string(),
+            mono_font: "default".to_string(),
             boost_contrast: true,
             backdrop_blur: true,
             resolved_theme: "dark".to_string(),
@@ -1348,6 +1439,57 @@ mod tests {
         assert!(js.contains("user-custom-css"));
         assert!(js.contains("MutationObserver"));
         assert!(js.contains("themes/default.css"));
+        assert!(js.contains("const uiFont = null;"));
+        assert!(js.contains("const monoFont = null;"));
+    }
+
+    #[test]
+    fn test_caelfont_protocol_serves_opaque_ids_cors_and_rejects_hostile() {
+        let tmp =
+            std::env::temp_dir().join(format!("caelbit-caelfont-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let shared = tmp.join("Cael").join("fonts");
+        let app = tmp.join("Cael").join("CaelBit").join("fonts");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+        let mut fake = vec![0u8; 64];
+        fake[0..4].copy_from_slice(b"wOF2");
+        std::fs::write(app.join("MyFace-Regular.woff2"), &fake).unwrap();
+
+        let store = cael_core::fonts::UserFontStore::new();
+        let payload = store.reload(&app, &shared);
+        let id = payload.faces[0].id.clone();
+
+        let ok = build_caelfont_response(&format!("/cael/user-fonts/{id}"), &store);
+        assert_eq!(ok.status(), 200);
+        assert_eq!(ok.headers().get("Content-Type").unwrap(), "font/woff2");
+        assert_eq!(ok.headers().get("Cache-Control").unwrap(), "no-store");
+        assert_eq!(
+            ok.headers().get("X-Content-Type-Options").unwrap(),
+            "nosniff"
+        );
+        assert_eq!(
+            ok.headers().get("Access-Control-Allow-Origin").unwrap(),
+            caelfont_cors_origin()
+        );
+        assert_eq!(ok.headers().get("Vary").unwrap(), "Origin");
+        assert_eq!(ok.body().as_slice(), fake.as_slice());
+
+        // Reload invalidates old ID; traversal/invalid IDs return 404.
+        let _ = store.reload(&app, &shared);
+        for bad in [
+            format!("/cael/user-fonts/{id}"),
+            "/cael/user-fonts/../secret".to_string(),
+            "/cael/user-fonts/UF-1-0".to_string(),
+        ] {
+            let resp = build_caelfont_response(&bad, &store);
+            assert_eq!(resp.status(), 404, "expected 404 for {bad}");
+            assert_eq!(
+                resp.headers().get("X-Content-Type-Options").unwrap(),
+                "nosniff"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

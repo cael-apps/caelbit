@@ -913,6 +913,7 @@ mod tests {
 }
 
 #[tauri::command(rename_all = "snake_case")]
+#[allow(clippy::too_many_arguments)]
 pub async fn settings_set_appearance(
     window: tauri::WebviewWindow,
     state: St<'_>,
@@ -920,13 +921,63 @@ pub async fn settings_set_appearance(
     color_theme: String,
     boost_contrast: bool,
     backdrop_blur: bool,
+    ui_font: Option<String>,
+    mono_font: Option<String>,
 ) -> R<AppearanceSyncOut> {
-    let settings =
-        state.settings_set_appearance(theme_mode, &color_theme, boost_contrast, backdrop_blur);
+    let settings = state.settings_set_appearance(
+        theme_mode,
+        &color_theme,
+        boost_contrast,
+        backdrop_blur,
+        ui_font,
+        mono_font,
+    );
     let system_dark = crate::platform::is_system_dark_mode();
     let sync = crate::platform::apply_native_appearance(&window, &settings, system_dark, true);
     crate::platform::record_synced_appearance(&sync);
     Ok(sync)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fonts_get_user(
+    store: State<'_, Arc<cael_core::fonts::UserFontStore>>,
+) -> R<cael_core::fonts::UserFontsPayload> {
+    Ok(store.snapshot())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fonts_list_system() -> R<cael_core::fonts::SystemFonts> {
+    tauri::async_runtime::spawn_blocking(cael_core::fonts::list_system_fonts)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fonts_reload(
+    store: State<'_, Arc<cael_core::fonts::UserFontStore>>,
+) -> R<cael_core::fonts::UserFontsPayload> {
+    let store = Arc::clone(&store);
+    tauri::async_runtime::spawn_blocking(move || {
+        store.reload(
+            &crate::i18n::CAELBIT_META.fonts_dir(),
+            &cael_core::app_meta::AppMeta::shared_fonts_dir(),
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn fonts_open_folder() -> R<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = crate::i18n::CAELBIT_META.fonts_dir();
+        cael_core::util::ensure_safe_dir(&dir).and_then(|()| {
+            cael_core::windows_assoc::open_folder(&dir)
+                .map_err(|_| "Could not open fonts folder".to_string())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command(rename_all = "snake_case")]
