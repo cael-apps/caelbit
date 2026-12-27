@@ -641,6 +641,8 @@ Place custom `<tag>.json` drop-in catalogs (named by canonical BCP 47 tag, e.g.,
 - **App-specific:** `%APPDATA%\Cael\CaelBit\locales\` (Windows) / `~/.config/cael/caelbit/locales/` (Linux)
 - **Shared publisher (all CaelApps):** `%APPDATA%\Cael\locales\` (Windows) / `~/.config/cael/locales/` (Linux)
 
+All non-English built-in catalogs were initially AI-translated — native-speaker corrections are welcome via issues, pull requests, or local drop-in overrides; see [`app/locales/README.md`](app/locales/README.md).
+
 Built-in `Default` and `High Contrast` theme names are localized in Preferences and the Command Palette, while named palette themes and user `.css` themes keep their names. The **Log** stream, `caelbit-mcp` / `caelbit-claude` MCP tools, raw hex bytes/addresses, and native table/pointer/extension file dialogs remain English-only (only the locale export save dialog title is localized).
 
 ---
