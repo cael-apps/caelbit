@@ -280,7 +280,8 @@ textarea {
 select {
   appearance: none;
   -webkit-appearance: none;
-  padding: 5px 24px 5px 8px;
+  padding-block: 5px;
+  padding-inline: 8px 24px;
   background-color: var(--bg);
   background-image:
     linear-gradient(45deg, transparent 50%, var(--text-muted) 50%),
@@ -289,6 +290,14 @@ select {
   background-size: 5px 5px, 5px 5px;
   background-repeat: no-repeat;
   color: var(--text);
+}
+
+[dir="rtl"] select {
+  background-position: 14px 50%, 9px 50%;
+}
+
+[dir="rtl"] [dir="ltr"] select {
+  background-position: calc(100% - 14px) 50%, calc(100% - 9px) 50%;
 }
 
 select:disabled {
@@ -501,7 +510,7 @@ input[type="checkbox"] {
 }
 
 .sel-note {
-  margin-left: 4px;
+  margin-inline-start: 4px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -550,7 +559,7 @@ table.grid th {
   top: 0;
   z-index: 1;
   background: var(--bg-toolbar);
-  text-align: left;
+  text-align: start;
   font-weight: 600;
   color: var(--text-muted);
   padding: 6px 10px;
@@ -606,6 +615,7 @@ td.err {
   padding: 26px 22px;
   color: var(--text);
   max-width: 560px;
+  text-align: start;
 }
 
 .empty p {
@@ -636,19 +646,18 @@ table.entries th {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-right: 4px;
+  padding-inline-end: 4px;
 }
 
 table.entries th.c-frz {
   overflow: visible;
-  padding-left: 4px;
-  padding-right: 4px;
+  padding-inline: 4px;
 }
 
 .col-grip {
   position: absolute;
   top: 0;
-  right: 0;
+  inset-inline-end: 0;
   bottom: 0;
   width: 9px;
   cursor: col-resize;
@@ -660,7 +669,7 @@ table.entries th.c-frz {
   position: absolute;
   top: 6px;
   bottom: 6px;
-  right: 0;
+  inset-inline-end: 0;
   width: 1px;
   background: var(--border);
 }
@@ -701,7 +710,7 @@ body.col-moving * {
 }
 
 #btn-columns {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 table.entries td.notes {
@@ -769,12 +778,12 @@ table.entries td.type {
 
 table.entries td.type .mult {
   color: var(--text);
-  margin-left: 3px;
+  margin-inline-start: 3px;
 }
 
 table.entries td.addr .resolved {
   color: var(--text-muted);
-  margin-left: 8px;
+  margin-inline-start: 8px;
 }
 
 table.entries tr.gone td,
@@ -811,7 +820,8 @@ tr.group .caret {
   height: 24px;
   min-width: 24px;
   min-height: 24px;
-  margin: -4px 2px -4px -6px;
+  margin-block: -4px;
+  margin-inline: -6px 2px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -850,7 +860,8 @@ table.entries tbody tr.group td.c-frz {
   height: 24px;
   min-width: 24px;
   min-height: 24px;
-  margin: -5px 2px -5px -6px;
+  margin-block: -5px;
+  margin-inline: -6px 2px;
   padding: 0;
   border: none;
   border-radius: var(--radius-sm);
@@ -871,11 +882,11 @@ table.entries tbody tr.group td.c-frz {
 }
 
 tr.group td.gname {
-  padding-left: calc(10px + var(--depth, 0) * 16px);
+  padding-inline-start: calc(10px + var(--depth, 0) * 16px);
 }
 
 table.entries tbody tr[data-id] td.name {
-  padding-left: calc(10px + var(--depth, 0) * 16px);
+  padding-inline-start: calc(10px + var(--depth, 0) * 16px);
 }
 
 table.entries tbody tr.group-end td {
@@ -887,7 +898,7 @@ table.entries tbody tr.group-end td {
 
 .copies-chip {
   display: inline-block;
-  margin-right: 8px;
+  margin-inline-end: 8px;
   padding: 0 7px;
   border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
   border-radius: var(--radius-pill);
@@ -905,11 +916,12 @@ table.entries tbody tr.group-end td {
 }
 
 td.name .copies-chip {
-  margin: 0 0 0 8px;
+  margin-block: 0;
+  margin-inline: 8px 0;
 }
 
 tr.copy-row td.name .copy-at {
-  margin-left: 10px;
+  margin-inline-start: 10px;
   color: var(--text-muted);
   font-family: var(--code-font);
 }
@@ -927,7 +939,7 @@ table.entries tbody tr.copy-row:hover td {
 }
 
 tr.copy-row td.name {
-  padding-left: max(30px, calc(14px + var(--depth, 0) * 16px));
+  padding-inline-start: max(30px, calc(14px + var(--depth, 0) * 16px));
 }
 
 table.entries tr.copy-row td.val {
@@ -944,7 +956,7 @@ table.entries tr.copy-row td.val.err-val {
 }
 
 .diff {
-  margin-left: 8px;
+  margin-inline-start: 8px;
   font-family: var(--body-font);
   font-size: 11px;
   color: var(--alert-caution);
@@ -974,7 +986,7 @@ table.entries td.val.multi-target {
 .chip {
   display: inline-block;
   padding: 0 6px;
-  margin-right: 4px;
+  margin-inline-end: 4px;
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   background: var(--inline-code-bg);
@@ -1547,7 +1559,8 @@ html[data-backdrop-blur="on"] .modal-back {
 }
 
 .modal.prefs-modal > h3 {
-  padding: 12px 44px 12px 18px;
+  padding-block: 12px;
+  padding-inline: 18px 44px;
   background: var(--bg-toolbar);
   border-bottom: 1px solid var(--border);
   color: var(--text);
@@ -1571,7 +1584,8 @@ html[data-backdrop-blur="on"] .modal-back {
 }
 
 .modal.about-modal > h3 {
-  padding: 18px 44px 0 22px;
+  padding-block: 18px 0;
+  padding-inline: 22px 44px;
   color: var(--text);
   font-size: 18px;
   font-weight: 700;
@@ -1591,7 +1605,8 @@ html[data-backdrop-blur="on"] .modal-back {
   align-items: center;
   gap: 8px;
   margin: 0;
-  padding: 14px 44px 8px 18px;
+  padding-block: 14px 8px;
+  padding-inline: 18px 44px;
   font-size: 15px;
   color: var(--accent);
 }
@@ -1620,7 +1635,7 @@ html[data-backdrop-blur="on"] .modal-back {
 .modal-close {
   position: absolute;
   top: 10px;
-  right: 12px;
+  inset-inline-end: 12px;
   padding: 2px 6px;
   min-width: 24px;
   min-height: 24px;
@@ -1663,7 +1678,7 @@ html[data-backdrop-blur="on"] .modal-back {
 }
 
 .modal-foot .left {
-  margin-right: auto;
+  margin-inline-end: auto;
 }
 
 .modal p {
@@ -2049,7 +2064,7 @@ table.grid.mem td.chg::after {
 }
 
 .toast .toast-act {
-  margin-left: 12px;
+  margin-inline-start: 12px;
   padding: 1px 9px;
 }
 
@@ -2166,7 +2181,7 @@ table.grid.mem td.b {
   width: 164px;
   min-width: 164px;
   padding: 10px 8px;
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   background: var(--bg-toolbar);
   display: flex;
   flex-direction: column;
@@ -2177,6 +2192,7 @@ table.grid.mem td.b {
 .prefs-cat {
   display: flex;
   align-items: center;
+  gap: 8px;
   width: 100%;
   min-height: 28px;
   padding: 7px 10px;
@@ -2184,7 +2200,7 @@ table.grid.mem td.b {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   font-size: 12.5px;
   font-weight: 500;
@@ -2291,9 +2307,9 @@ table.grid.mem td.b {
   .prefs-nav {
     flex-direction: row;
     flex-wrap: wrap;
-    border-right: none;
+    border-inline-end: none;
     border-bottom: 1px solid var(--border);
-    padding-right: 0;
+    padding-inline-end: 0;
     padding-bottom: 8px;
   }
 
@@ -2413,7 +2429,8 @@ table.grid.mem td.b {
 }
 
 .modal.palette-modal > h3 {
-  padding: 10px 44px 8px 14px;
+  padding-block: 10px 8px;
+  padding-inline: 14px 44px;
   background: var(--bg-toolbar);
   color: var(--text);
   font-size: 13.5px;
@@ -2482,7 +2499,7 @@ table.grid.mem td.b {
   color: var(--text);
   font: inherit;
   font-size: 12.5px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 
@@ -2681,7 +2698,7 @@ table.grid.mem td.b {
 .readme ul,
 .readme ol {
   margin: 0 0 9px;
-  padding-left: 24px;
+  padding-inline-start: 24px;
 }
 
 .readme ul {
@@ -2736,8 +2753,9 @@ table.grid.mem td.b {
 
 .readme blockquote {
   margin: 0 0 9px;
-  padding: 2px 0 2px 12px;
-  border-left: 3px solid var(--quote-border);
+  padding-block: 2px;
+  padding-inline: 12px 0;
+  border-inline-start: 3px solid var(--quote-border);
   color: var(--text-muted);
 }
 
@@ -2796,7 +2814,7 @@ table.grid.mem td.b {
 
 .close-list {
   margin: 0;
-  padding-left: 18px;
+  padding-inline-start: 18px;
   line-height: 1.6;
 }
 
@@ -2821,7 +2839,7 @@ table.grid.mem td.b {
 }
 
 .claude-head .btn {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 .claude-error {
@@ -2898,7 +2916,8 @@ table.grid.mem td.b {
 }
 
 .ctx-head {
-  padding: 4px 8px 4px 32px;
+  padding-block: 4px;
+  padding-inline: 32px 8px;
   font-size: 11px;
   color: var(--text-muted);
   white-space: nowrap;
@@ -2940,7 +2959,7 @@ table.grid.mem td.b {
 .ctx-item .sc {
   color: var(--text-muted);
   font-size: 11px;
-  padding-left: 12px;
+  padding-inline-start: 12px;
 }
 
 .ctx-item .sub {
@@ -2979,7 +2998,7 @@ table.grid.mem td.b {
 /* ---------- toasts (CaelKit bottom-right pill) ---------- */
 #toasts {
   position: fixed;
-  right: 20px;
+  inset-inline-end: 20px;
   bottom: 36px;
   display: flex;
   flex-direction: column;
@@ -3049,7 +3068,7 @@ html[data-contrast="high"] .ctx-item.active {
     appearance: auto;
     -webkit-appearance: auto;
     background-image: none;
-    padding-right: 8px;
+    padding-inline-end: 8px;
   }
 
   .btn,

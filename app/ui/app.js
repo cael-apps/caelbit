@@ -31,7 +31,29 @@
     return e;
   }
   const show = (el, on) => el.classList.toggle('hidden', !on);
-  const fmtInt = n => (n == null ? '' : Number(n).toLocaleString('en-US'));
+  const tStr = (key, vars, fallback) => {
+    const i18n = window.CaelI18n;
+    if (i18n && typeof i18n.t === 'function') {
+      const out = i18n.t(key, vars);
+      if (typeof out === 'string' && out !== key) return out;
+    }
+    if (typeof fallback === 'string' && vars && typeof vars === 'object') {
+      return fallback.replace(/\{([A-Za-z0-9_]+)\}/g, (m, name) =>
+        Object.hasOwn(vars, name) ? String(vars[name]) : m);
+    }
+    return fallback != null ? fallback : key;
+  };
+  const fmtInt = n => {
+    if (n == null || !Number.isFinite(Number(n))) return '';
+    if (window.CaelI18n && typeof window.CaelI18n.formatNumber === 'function') {
+      return window.CaelI18n.formatNumber(n);
+    }
+    return String(Number(n));
+  };
+  const tCount = (key, count) => {
+    const raw = Number.isFinite(Number(count)) ? Number(count) : 0;
+    return tStr(key, { count: raw }, fmtInt(raw));
+  };
   const hexA = a => (a == null ? '' : Number(a).toString(16).toUpperCase());
   const errText = e => (typeof e === 'string' ? e : (e && e.message) || String(e));
   const BIDI_RE = /[\u202A-\u202E\u2066-\u2069\u200E\u200F\u061C]/g;
@@ -47,12 +69,25 @@
     return Number.isSafeInteger(v) ? v : null;
   }
   function fmtBytes(n) {
+    if (n == null || !Number.isFinite(Number(n))) return '';
+    if (window.CaelI18n && typeof window.CaelI18n.formatBytes === 'function') {
+      return window.CaelI18n.formatBytes(n);
+    }
     if (n >= 1e9) return (n / 1e9).toFixed(1) + ' GB';
     if (n >= 1e6) return (n / 1e6).toFixed(0) + ' MB';
     if (n >= 1e3) return (n / 1e3).toFixed(0) + ' KB';
     return n + ' B';
   }
-  const fmtSecs = ms => (ms < 10000 ? (ms / 1000).toFixed(1) : Math.round(ms / 1000)) + ' s';
+  const fmtSecs = ms => {
+    const num = Number(ms);
+    if (!Number.isFinite(num)) return '';
+    const sec = num < 10000 ? num / 1000 : Math.round(num / 1000);
+    const digits = num < 10000 ? 1 : 0;
+    const formatted = window.CaelI18n && typeof window.CaelI18n.formatNumber === 'function'
+      ? window.CaelI18n.formatNumber(sec, { minimumFractionDigits: digits, maximumFractionDigits: digits })
+      : sec.toFixed(digits);
+    return `${formatted} s`;
+  };
   function debounce(fn, ms) {
     let t;
     return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); };
@@ -81,20 +116,22 @@
   /** After a write: show its warning (if any) and a notice with an Undo button. */
   function afterWrite(res, msg) {
     if (res && res.warning) toast(res.warning, 'error', 9000);
-    if (res && res.change != null) toast(msg, 'ok', 8000, { label: 'Undo', onClick: () => undoChange(res.change) });
+    if (res && res.change != null) {
+      toast(msg, 'ok', 8000, { label: tStr('caelbit.dialog.undo_btn', null, 'Undo'), onClick: () => undoChange(res.change) });
+    }
   }
 
   async function undoChange(change) {
     const warning = await invoke('undo_change', { change });
     if (warning) toast(warning, 'error', 9000);
-    else toast('Undone.', 'ok', 2500);
+    else toast(tStr('caelbit.dialog.undone_toast', null, 'Undone.'), 'ok', 2500);
     refreshTableValues();
     loadResults();
     memRefresh(true);
   }
 
   // ------------------------------------------------------------------ constants
-  const VTYPES = [
+  const VTYPE_DEFS = [
     ['u32', '4-byte whole number (most common)'],
     ['i32', '4-byte whole number, can be negative'],
     ['f32', 'Decimal number (float)'],
@@ -109,33 +146,48 @@
     ['utf16', 'Text (UTF-16, "wide")'],
     ['bytes', 'Byte pattern (hex)'],
   ];
-  const SHORT = {
+  const SHORT_DEFS = {
     u8: 'Byte', i8: 'Byte ±', u16: '2 bytes', i16: '2 bytes ±', u32: '4 bytes', i32: '4 bytes ±',
     u64: '8 bytes', i64: '8 bytes ±', f32: 'Float', f64: 'Double', string: 'Text', utf16: 'Text (wide)', bytes: 'Bytes',
   };
+  const vtypeLabel = vt => {
+    const def = VTYPE_DEFS.find(([k]) => k === vt);
+    return tStr(`caelbit.vtype.${vt}`, null, def ? def[1] : vt);
+  };
+  const vtypes = () => VTYPE_DEFS.map(([k]) => [k, vtypeLabel(k)]);
+  const shortType = vt => tStr(`caelbit.vtype_short.${vt}`, null, SHORT_DEFS[vt] || vt);
   const isNumeric = vt => !['string', 'utf16', 'bytes'].includes(vt);
   /** An entry's type in words, with what its multiplier means: the hint on its Type. */
-  const typeHint = entry => (VTYPES.find(([vt]) => vt === entry.type) || [null, entry.type])[1].replace(' (most common)', '')
-    + (entry.multiplier ? `\nThe game keeps ${entry.multiplier} times the number it shows. The table shows the game's number.` : '');
+  const typeHint = entry => vtypeLabel(entry.type)
+    + (entry.multiplier ? `\n${tStr('caelbit.table.type_mult_note', { multiplier: entry.multiplier }, `The game keeps ${entry.multiplier} times the number it shows. The table shows the game's number.`)}` : '');
   const isInt = vt => isNumeric(vt) && vt !== 'f32' && vt !== 'f64';
 
-  const KINDS = {
+  const KIND_DEFS = {
     exact: { label: 'Exact value', needs: 1, hint: 'Finds addresses that hold exactly this value.' },
     bigger: { label: 'Bigger than…', needs: 1, num: true, hint: 'Finds values larger than the one you type.' },
     smaller: { label: 'Smaller than…', needs: 1, num: true, hint: 'Finds values smaller than the one you type.' },
     between: { label: 'Between…', needs: 2, num: true, hint: 'Finds values between the two numbers (including both).' },
-    unknown: { label: 'Unknown starting value', needs: 0, num: true, hint: "For values you can't see as a number (like a health bar). Next, change the value in the game and scan for Increased or Decreased." },
+    unknown: { label: 'Unknown starting value', needs: 0, num: true, hint: "For values you cannot see as a number (like a health bar). Next, change the value in the game and scan for Increased or Decreased." },
     increased: { label: 'Increased', needs: 0, num: true, hint: 'Keeps addresses whose value went up since the last scan.' },
     decreased: { label: 'Decreased', needs: 0, num: true, hint: 'Keeps addresses whose value went down since the last scan.' },
     increased_by: { label: 'Increased by…', needs: 1, num: true, hint: 'Keeps addresses whose value went up by exactly this amount.' },
     decreased_by: { label: 'Decreased by…', needs: 1, num: true, hint: 'Keeps addresses whose value went down by exactly this amount.' },
     changed: { label: 'Changed', needs: 0, hint: 'Keeps addresses whose value is different from the last scan.' },
-    unchanged: { label: 'Unchanged', needs: 0, hint: "Keeps addresses whose value didn't change. Useful to weed out noise." },
+    unchanged: { label: 'Unchanged', needs: 0, hint: 'Keeps addresses whose value did not change. Useful to weed out noise.' },
+  };
+  const scanKind = k => {
+    const def = KIND_DEFS[k] || KIND_DEFS.exact;
+    return {
+      needs: def.needs,
+      num: def.num,
+      label: tStr(`caelbit.scan_kind.${k}`, null, def.label),
+      hint: tStr(`caelbit.scan_kind.${k}_hint`, null, def.hint),
+    };
   };
   const FIRST_KINDS = ['exact', 'bigger', 'smaller', 'between', 'unknown'];
   const NEXT_KINDS = ['exact', 'increased', 'decreased', 'changed', 'unchanged', 'increased_by', 'decreased_by', 'bigger', 'smaller', 'between'];
 
-  const ACTIONS = [
+  const ACTION_DEFS = [
     ['toggle_freeze', 'Freeze on/off'],
     ['freeze', 'Freeze'],
     ['unfreeze', 'Unfreeze'],
@@ -143,6 +195,7 @@
     ['increase', 'Increase by'],
     ['decrease', 'Decrease by'],
   ];
+  const actions = () => ACTION_DEFS.map(([k, fb]) => [k, tStr(`caelbit.entry.action_${k}`, null, fb)]);
 
   const PAGE = 200;
 
@@ -375,7 +428,8 @@
       });
       foot.append(btn);
     }
-    const closeBtn = h('button', { type: 'button', class: 'btn ghost icon-btn modal-close', 'aria-label': 'Close dialog', title: 'Close (Esc)', text: '✕' });
+    const closeDialogLabel = tStr('common.a11y.close_dialog', null, 'Close dialog');
+    const closeBtn = h('button', { type: 'button', class: 'btn ghost icon-btn modal-close', 'aria-label': closeDialogLabel, title: `${closeDialogLabel} (Esc)`, text: '✕' });
     closeBtn.addEventListener('click', close);
     const heading = h('h3', { id: titleId }, severityIcon(level), h('span', { text: title }));
     box.append(heading, closeBtn, h('div', { id: descId, class: 'modal-body' }, body), foot);
@@ -410,10 +464,10 @@
     if (safeDetail) body.push(h('pre', { class: 'modal-detail mono', text: safeDetail }));
     const btns = [];
     if (safeDetail) {
-      btns.push({ label: 'Copy details', left: true, onClick: () => { copyText(safeDetail, 'the details'); return true; } });
+      btns.push({ label: tStr('caelbit.dialog.copy_details', null, 'Copy details'), left: true, onClick: () => { copyText(safeDetail, 'the details'); return true; } });
     }
     if (buttons && buttons.length) btns.push(...buttons);
-    else btns.push({ label: 'Close', kind: 'primary' });
+    else btns.push({ label: tStr('common.dialog.close', null, 'Close'), kind: 'primary' });
     return openModal({ title, level, body, buttons: btns });
   }
 
@@ -424,17 +478,17 @@
     if (!/^https:\/\//i.test(clean)) return;
     showDialog({
       level: 'info',
-      title: 'External Link',
-      message: `CaelBit does not launch web browsers automatically. Copy the ${neutralizeBidi(label)} address to open it in your browser:`,
+      title: tStr('caelbit.dialog.external_link_title', null, 'External Link'),
+      message: tStr('caelbit.dialog.external_link_msg', { label: neutralizeBidi(label) }, `CaelBit does not launch web browsers automatically. Copy the ${neutralizeBidi(label)} URL to open it in your browser:`),
       detail: clean,
       buttons: [
-        { label: 'Cancel' },
-        { label: 'Copy Address', kind: 'primary', onClick: () => { copyText(clean, label); } },
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
+        { label: tStr('caelbit.dialog.copy_address', null, 'Copy Address'), kind: 'primary', onClick: () => { copyText(clean, label); } },
       ],
     });
   }
 
-  function confirmBox(title, text, okLabel = 'OK', danger = false, level = null) {
+  function confirmBox(title, text, okLabel = null, danger = false, level = null) {
     return new Promise(resolve => {
       let result = false;
       openModal({
@@ -442,8 +496,8 @@
         level: level || (danger ? 'warning' : 'info'),
         body: h('p', { text: neutralizeBidi(text) }),
         buttons: [
-          { label: 'Cancel' },
-          { label: okLabel, kind: danger ? 'danger' : 'primary', onClick: () => { result = true; } },
+          { label: tStr('common.dialog.cancel', null, 'Cancel') },
+          { label: okLabel || tStr('common.dialog.ok', null, 'OK'), kind: danger ? 'danger' : 'primary', onClick: () => { result = true; } },
         ],
         onClose: () => resolve(result),
       });
@@ -455,12 +509,16 @@
     const a = S.attached;
     const btn = $('#btn-proc');
     btn.classList.toggle('on', !!a);
-    $('#proc-label').textContent = a ? `${a.name}  ·  pid ${a.pid}  ·  ${a.bits}-bit` : 'Choose a program…';
+    $('#proc-label').textContent = a
+      ? tStr('caelbit.target.proc_label', { name: a.name, pid: a.pid, bits: a.bits }, `${a.name}  ·  pid ${a.pid}  ·  ${a.bits}-bit`)
+      : tStr('caelbit.target.choose_program', null, 'Choose a program…');
     // the game engine, when CaelBit recognises it
-    $('#proc-label').title = a && a.engine ? `Game engine: ${a.engine}` : '';
+    $('#proc-label').title = a && a.engine ? tStr('caelbit.target.engine_title', { engine: a.engine }, `Game engine: ${a.engine}`) : '';
     const status = $('#target-status');
     if (status) {
-      status.textContent = a ? `Attached · PID ${a.pid} · ${a.bits}-bit` : 'Not attached';
+      status.textContent = a
+        ? tStr('caelbit.target.attached', { pid: a.pid, bits: a.bits }, `Attached · PID ${a.pid} · ${a.bits}-bit`)
+        : tStr('caelbit.target.not_attached', null, 'Not attached');
     }
     show($('#btn-detach'), !!a);
   }
@@ -472,7 +530,7 @@
       S.attached = null;
       renderProc();
       refreshTableValues();
-      announce('Detached from program.');
+      announce(tStr('caelbit.proc.detached', null, 'Detached from program.'));
     } catch (e) { fail(e); }
   }
 
@@ -483,10 +541,11 @@
     bumpStateToken();
     S.attached = info;
     renderProc();
-    announce(`Attached to ${neutralizeBidi(info.name)}`);
-    toast(`Working with ${neutralizeBidi(info.name)}`, 'ok');
+    const safeName = neutralizeBidi(info.name);
+    announce(tStr('caelbit.proc.attached_sr', { name: safeName }, `Attached to ${safeName}`));
+    toast(tStr('caelbit.proc.working_with', { name: safeName }, `Working with ${safeName}`), 'ok');
     if (S.table && S.table.process && info.name.toLowerCase() !== S.table.process.toLowerCase()) {
-      toast(`Note: this table says it's for ${neutralizeBidi(S.table.process)}.`, 'info', 6000);
+      toast(tStr('caelbit.proc.wrong_table_warn', { name: neutralizeBidi(S.table.process) }, `Note: this table says it is for ${neutralizeBidi(S.table.process)}.`), 'info', 6000);
     }
     refreshTableValues();
     loadResults();
@@ -502,14 +561,24 @@
     try { sug = await invoke('table_suggestion'); } catch { return; }
     if (!sug || S.modalOpen || S.stateToken !== tok) return;
     const note = sug.current_dirty
-      ? " Your current table has unsaved changes; you'll be asked about them first."
-      : (!sug.current_empty ? ' It will replace the table that is open now.' : '');
-    const ok = await confirmBox('Open the table for this game?', `The last table you used with ${neutralizeBidi(sug.program)} is "${neutralizeBidi(sug.name)}" (${neutralizeBidi(sug.path)}). Open it?${note}`, 'Open table');
+      ? tStr('caelbit.proc.open_table_dirty', null, ' Your current table has unsaved changes; you will be asked about them first.')
+      : (!sug.current_empty ? tStr('caelbit.proc.open_table_replace', null, ' It will replace the table that is open now.') : '');
+    const ok = await confirmBox(
+      tStr('caelbit.proc.open_table_title', null, 'Open the table for this game?'),
+      tStr('caelbit.proc.open_table_msg', { program: neutralizeBidi(sug.program), name: neutralizeBidi(sug.name), path: neutralizeBidi(sug.path), note }, `The last table you used with ${neutralizeBidi(sug.program)} is "${neutralizeBidi(sug.name)}" (${neutralizeBidi(sug.path)}). Open it?${note}`),
+      tStr('caelbit.proc.open_table_btn', null, 'Open table'),
+    );
     if (!ok || S.stateToken !== tok || !(await guardDirty()) || S.stateToken !== tok) return;
     try {
       const t = await invoke('table_open_latest');
       await afterTableOpened(t);
-    } catch (e) { showErrorDialog("Couldn't open table", "The remembered table couldn't be opened.", errText(e)); }
+    } catch (e) {
+      showErrorDialog(
+        tStr('caelbit.proc.open_table_err_title', null, "Couldn't open table"),
+        tStr('caelbit.proc.open_table_err_msg', null, "The remembered table couldn't be opened."),
+        errText(e),
+      );
+    }
   }
 
   /** After opening a table: offer to attach to the program it's for, if it's running. */
@@ -520,14 +589,18 @@
     if (!sug || S.stateToken !== tok) return;
     if (!sug.pids.length) {
       const st = $('#status-text');
-      st.textContent = `This table is for ${neutralizeBidi(sug.program)}, which isn't running. Start the game, then choose it with "Choose a program".`;
+      st.textContent = tStr('caelbit.proc.not_running_status', { program: neutralizeBidi(sug.program) }, `This table is for ${neutralizeBidi(sug.program)}, which isn't running. Start the game, then choose it with "Choose a program".`);
       st.className = '';
       return;
     }
     const text = sug.attached_to
-      ? `This table is for ${neutralizeBidi(sug.program)}. You're working with ${neutralizeBidi(sug.attached_to)} right now. Switch to ${neutralizeBidi(sug.program)}?`
-      : `This table is for ${neutralizeBidi(sug.program)}, which is running. Attach to it now?`;
-    if (!(await confirmBox('Attach to the game?', text, sug.attached_to ? 'Switch' : 'Attach')) || S.stateToken !== tok) return;
+      ? tStr('caelbit.proc.attach_switch_msg', { program: neutralizeBidi(sug.program), current: neutralizeBidi(sug.attached_to) }, `This table is for ${neutralizeBidi(sug.program)}. You are working with ${neutralizeBidi(sug.attached_to)} right now. Switch to ${neutralizeBidi(sug.program)}?`)
+      : tStr('caelbit.proc.attach_msg', { program: neutralizeBidi(sug.program) }, `This table is for ${neutralizeBidi(sug.program)}, which is running. Attach to it now?`);
+    if (!(await confirmBox(
+      tStr('caelbit.proc.attach_title', null, 'Attach to the game?'),
+      text,
+      sug.attached_to ? tStr('caelbit.proc.attach_switch_btn', null, 'Switch') : tStr('caelbit.proc.attach_btn', null, 'Attach'),
+    )) || S.stateToken !== tok) return;
     if (sug.pids.length === 1) {
       try { await attachTo(sug.pids[0]); } catch (e) { fail(e); }
     } else {
@@ -538,7 +611,7 @@
   async function openProcPicker(prefilter = '') {
     let procs = [];
     let selPid = S.attached ? S.attached.pid : null;
-    const filter = h('input', { type: 'text', value: prefilter, placeholder: 'Type to filter, e.g. game name…', spellcheck: 'false' });
+    const filter = h('input', { type: 'text', value: prefilter, placeholder: tStr('caelbit.proc.filter_placeholder', null, 'Type to filter, e.g. game name…'), spellcheck: 'false' });
     const list = h('div', { class: 'proc-list', tabindex: '0' });
     const wanted = (S.table && S.table.process) ? S.table.process.toLowerCase() : null;
     const note = h('p', { class: 'help' });
@@ -553,15 +626,22 @@
       list.replaceChildren();
       let shown = procs.filter(p => !q || p.name.toLowerCase().includes(q) || String(p.pid) === q);
       if (wanted) shown = [...shown.filter(p => p.name.toLowerCase() === wanted), ...shown.filter(p => p.name.toLowerCase() !== wanted)];
+      const marker = tStr('caelbit.proc.this_table_marker', null, '(this table is for it)');
       for (const p of shown) {
         const item = h('div', { class: 'proc-item' + (p.pid === selPid ? ' sel' : ''), 'data-pid': p.pid },
-          h('span', { text: p.name + (wanted && p.name.toLowerCase() === wanted ? '   ← this table is for it' : '') }),
-          h('span', { class: 'pid', text: 'pid ' + p.pid }));
+          h('span', { text: p.name + (wanted && p.name.toLowerCase() === wanted ? `   ${marker}` : '') }),
+          h('span', { class: 'pid', text: tStr('caelbit.proc.pid_label', { pid: p.pid }, `pid ${p.pid}`) }));
         item.addEventListener('click', () => { selPid = p.pid; updateSel(); });
         item.addEventListener('dblclick', () => { selPid = p.pid; doAttach(); });
         list.append(item);
       }
-      if (!shown.length) list.append(h('div', { class: 'empty muted', text: procs.length ? 'Nothing matches.' : 'Loading…' }));
+      if (!shown.length) {
+        list.append(h('div', {
+          class: 'empty muted',
+          dir: 'auto',
+          text: procs.length ? tStr('caelbit.proc.nothing_matches', null, 'Nothing matches.') : tStr('caelbit.proc.loading', null, 'Loading…'),
+        }));
+      }
     };
     const load = async () => {
       try {
@@ -575,7 +655,7 @@
     };
     let modal;
     const doAttach = async () => {
-      if (selPid == null) { toast('Pick a program in the list first.'); return true; }
+      if (selPid == null) { toast(tStr('caelbit.proc.pick_first', null, 'Pick a program in the list first.')); return true; }
       try {
         await attachTo(selPid, () => modal.close());
       } catch (e) { fail(e); } // the list stays open, to pick another
@@ -598,15 +678,14 @@
         if (s) s.scrollIntoView({ block: 'nearest' });
       }
     });
-    note.append('Use CaelBit only with single-player games. Online games with anti-cheat can ban accounts for memory editing. ',
-      "If a game doesn't show up or can't be opened, close CaelBit and run it as administrator.");
+    note.textContent = tStr('caelbit.proc.note', null, 'Use CaelBit only with single-player games. Online games with anti-cheat can ban accounts for memory editing. If a game does not show up or cannot be opened, close CaelBit and run it as administrator.');
     modal = openModal({
-      title: 'Choose a program',
+      title: tStr('caelbit.proc.picker_title', null, 'Choose a program'),
       body: [filter, list, note],
       buttons: [
-        { label: 'Refresh', left: true, onClick: async () => { await load(); return true; } },
-        { label: 'Cancel' },
-        { label: 'Use this program', kind: 'primary', onClick: doAttach },
+        { label: tStr('caelbit.proc.refresh', null, 'Refresh'), left: true, onClick: async () => { await load(); return true; } },
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
+        { label: tStr('caelbit.proc.use_program', null, 'Use this program'), kind: 'primary', onClick: doAttach },
       ],
     });
     render();
@@ -615,7 +694,7 @@
 
   // ------------------------------------------------------------------ scanner
   function fillVtypeSelect(sel, value) {
-    sel.replaceChildren(...VTYPES.map(([k, l]) => h('option', { value: k, text: l })));
+    sel.replaceChildren(...vtypes().map(([k, l]) => h('option', { value: k, text: l })));
     sel.value = value;
   }
 
@@ -627,19 +706,25 @@
     const vt = scanMode() === 'first' ? $('#scan-vtype').value : S.scanVt;
     let kinds = scanMode() === 'first' ? FIRST_KINDS : NEXT_KINDS;
     if (!isNumeric(vt)) kinds = scanMode() === 'first' ? ['exact'] : ['exact', 'changed', 'unchanged'];
-    sel.replaceChildren(...kinds.map(k => h('option', { value: k, text: KINDS[k].label })));
+    sel.replaceChildren(...kinds.map(k => h('option', { value: k, text: scanKind(k).label })));
     sel.value = kinds.includes(prev) ? prev : kinds[0];
     onScanTypeChange();
   }
 
   function onScanTypeChange() {
-    const k = KINDS[$('#scan-type').value] || KINDS.exact;
+    const k = scanKind($('#scan-type').value);
     const v1 = $('#scan-value');
     v1.disabled = k.needs === 0;
     show($('#scan-and'), k.needs === 2);
     show($('#scan-value2'), k.needs === 2);
     const vt = scanMode() === 'first' ? $('#scan-vtype').value : S.scanVt;
-    v1.placeholder = k.needs === 0 ? '(no value needed)' : vt === 'bytes' ? 'e.g. 48 8B 05 ?? ?? ?? ??' : isNumeric(vt) ? (k.needs === 2 ? 'lower value' : 'e.g. 734551') : 'text to find';
+    v1.placeholder = k.needs === 0
+      ? tStr('caelbit.scan.no_value_needed', null, '(no value needed)')
+      : vt === 'bytes'
+        ? tStr('caelbit.scan.bytes_placeholder', null, 'e.g. 48 8B 05 ?? ?? ?? ??')
+        : isNumeric(vt)
+          ? (k.needs === 2 ? tStr('caelbit.scan.lower_placeholder', null, 'lower value') : tStr('caelbit.scan.value_placeholder', null, 'e.g. 734551'))
+          : tStr('caelbit.scan.text_placeholder', null, 'text to find');
     $('#scan-hint').textContent = k.hint;
   }
 
@@ -647,9 +732,9 @@
     const k = $('#scan-type').value;
     const v1 = $('#scan-value').value.trim();
     const v2 = $('#scan-value2').value.trim();
-    const meta = KINDS[k];
-    if (meta.needs >= 1 && !v1) throw new Error('Type a value to scan for.');
-    if (meta.needs === 2 && !v2) throw new Error('Type the upper value too.');
+    const meta = scanKind(k);
+    if (meta.needs >= 1 && !v1) throw new Error(tStr('caelbit.scan.type_value_err', null, 'Type a value to scan for.'));
+    if (meta.needs === 2 && !v2) throw new Error(tStr('caelbit.scan.type_upper_err', null, 'Type the upper value too.'));
     switch (k) {
       case 'between': return { kind: k, low: v1, high: v2 };
       case 'exact': case 'bigger': case 'smaller': case 'increased_by': case 'decreased_by': return { kind: k, value: v1 };
@@ -658,7 +743,7 @@
   }
 
   async function startScan(first) {
-    if (!S.attached) { toast('Choose a program first (button at the top left).'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     let kind;
     try { kind = buildKind(); } catch (e) { toast(errText(e)); $('#scan-value').focus(); return; }
     const options = {
@@ -684,7 +769,7 @@
       S.canUndo = false;
       await pollStatus();
       await loadResults();
-      toast(`Back to the results from before the last scan (${what}).`, 'ok');
+      toast(tStr('caelbit.scan.undone', { what }, `Back to the results from before the last scan (${what}).`), 'ok');
     } catch (e) { fail(e); }
   }
 
@@ -708,8 +793,8 @@
     show($('#btn-undo-scan'), !first && !scanning && S.canUndo);
     show($('#btn-cancel'), scanning);
     $('#scan-vtype').disabled = !first || scanning;
-    $('#scan-vtype').title = first ? '' : 'Click "New scan" to change the value type';
-    $('#scan-pass').textContent = first ? '' : `Scan ${S.passes} · ${SHORT[S.scanVt] || S.scanVt}`;
+    $('#scan-vtype').title = first ? '' : tStr('caelbit.scan.change_vtype_title', null, 'Click "New scan" to change the value type');
+    $('#scan-pass').textContent = first ? '' : tStr('caelbit.scan.pass_label', { pass: fmtInt(S.passes), type: shortType(S.scanVt) }, `Scan ${S.passes} · ${shortType(S.scanVt)}`);
     if (first !== (S._lastFirst ?? true) || S._lastVt !== S.scanVt) {
       S._lastFirst = first;
       S._lastVt = S.scanVt;
@@ -723,13 +808,16 @@
     if (!job) return;
     const pct = job.total > 0 ? Math.min(100, (job.done / job.total) * 100) : 0;
     $('.fill', box).style.width = pct.toFixed(1) + '%';
-    let txt = job.stage || 'Working';
+    const stage = job.stage || tStr('caelbit.scan.working', null, 'Working');
+    const elapsed = fmtSecs(job.elapsed_ms);
+    let txt;
     if (job.total > 0) {
-      txt += job.kind === 'scan' || job.stage.startsWith('Reading')
-        ? ` · ${fmtBytes(job.done)} of ${fmtBytes(job.total)}`
-        : ` · ${fmtInt(job.done)} found`;
+      txt = job.kind === 'scan' || stage.startsWith('Reading')
+        ? tStr('caelbit.scan.progress_bytes', { stage, done: fmtBytes(job.done), total: fmtBytes(job.total), elapsed }, `${stage} · ${fmtBytes(job.done)} of ${fmtBytes(job.total)} · ${elapsed}`)
+        : tStr('caelbit.scan.progress_found', { stage, count: fmtInt(job.done), elapsed }, `${stage} · ${fmtInt(job.done)} found · ${elapsed}`);
+    } else {
+      txt = tStr('caelbit.scan.progress_plain', { stage, elapsed }, `${stage} · ${elapsed}`);
     }
-    txt += ` · ${fmtSecs(job.elapsed_ms)}`;
     $('.ptext', box).textContent = txt;
   }
 
@@ -758,15 +846,19 @@
       return tr;
     }));
     const total = S.scanCount ?? 0;
-    $('#res-count').textContent = S.scanCount == null ? 'No scan yet' : `Found: ${fmtInt(total)}`;
+    $('#res-count').textContent = S.scanCount == null
+      ? tStr('caelbit.scan.no_scan_yet', null, 'No scan yet')
+      : tStr('caelbit.scan.found_count', { count: fmtInt(total) }, `Found: ${fmtInt(total)}`);
     const pages = Math.max(1, Math.ceil(total / PAGE));
     show($('#res-pager'), total > PAGE);
-    $('#res-range').textContent = total ? `${fmtInt(S.res.page * PAGE + 1)}–${fmtInt(Math.min(total, (S.res.page + 1) * PAGE))} of ${fmtInt(total)}` : '';
+    $('#res-range').textContent = total
+      ? tStr('caelbit.scan.range', { start: fmtInt(S.res.page * PAGE + 1), end: fmtInt(Math.min(total, (S.res.page + 1) * PAGE)), total: fmtInt(total) }, `${fmtInt(S.res.page * PAGE + 1)}–${fmtInt(Math.min(total, (S.res.page + 1) * PAGE))} of ${fmtInt(total)}`)
+      : '';
     $('#res-prev').disabled = S.res.page === 0;
     $('#res-next').disabled = S.res.page >= pages - 1;
     show($('#res-empty'), S.scanCount == null);
     if (S.scanCount === 0) {
-      tb.append(h('tr', {}, h('td', { colspan: 3, class: 'muted', text: 'Nothing matched. Try "New scan", check the value type, or use "Unknown starting value".' })));
+      tb.append(h('tr', {}, h('td', { colspan: 3, class: 'muted', dir: 'auto', text: tStr('caelbit.scan.no_matches', null, 'Nothing matched. Try "New scan", check the value type, or use "Unknown starting value".') })));
     }
     updateResultSel();
   }
@@ -788,7 +880,7 @@
     $('#btn-res-add').disabled = n === 0;
     $('#btn-res-link').disabled = n < 2;
     $('#btn-res-ptr').disabled = n !== 1;
-    $('#res-sel').textContent = n ? `${n} selected` : '';
+    $('#res-sel').textContent = n ? tCount('caelbit.count.selected', n) : '';
   }
 
   function onResultClick(e) {
@@ -818,13 +910,16 @@
     if (!addrs.length) return;
     try {
       let n = 0;
+      const defaultName = tStr('caelbit.entry.new_name', null, 'New entry');
       for (const addr of addrs) {
-        await invoke('entry_add_address', { addr, value_type: S.scanVt, name: addrs.length > 1 ? `Address ${hexA(addr)}` : 'New entry' });
+        await invoke('entry_add_address', { addr, value_type: S.scanVt, name: addrs.length > 1 ? `Address ${hexA(addr)}` : defaultName });
         n++;
       }
       await loadTable();
       switchTab('table');
-      toast(n === 1 ? 'Added to the table. Click the name to rename it.' : `Added ${n} addresses to the table.`, 'ok');
+      toast(n === 1
+        ? tStr('caelbit.scan.added_one', null, 'Added to the table. Click the name to rename it.')
+        : tStr('caelbit.scan.added_many', { count: fmtInt(n) }, `Added ${fmtInt(n)} addresses to the table.`), 'ok');
     } catch (e) { fail(e); }
   }
 
@@ -832,12 +927,12 @@
   async function addResultsAsCopies(addrs) {
     if (addrs.length < 2) return;
     try {
-      const id = await invoke('entry_add_linked', { addrs, value_type: S.scanVt, name: 'New entry' });
+      const id = await invoke('entry_add_linked', { addrs, value_type: S.scanVt, name: tStr('caelbit.entry.new_name', null, 'New entry') });
       S.entrySel = new Set([id]);
       S.expanded.add(id);
       await loadTable();
       switchTab('table');
-      toast(`Added one entry that changes all ${addrs.length} places together. Click its name, then Edit… to rename it.`, 'ok', 6000);
+      toast(tStr('caelbit.scan.added_copies', { count: fmtInt(addrs.length) }, `Added one entry that changes all ${fmtInt(addrs.length)} places together. Click its name, then Edit… to rename it.`), 'ok', 6000);
     } catch (e) { fail(e); }
   }
 
@@ -876,7 +971,7 @@
   // the group "Character 1". The parts are separated by "/"; spaces around a part don't count and
   // empty parts are left out. A whole path written the usual way ("A / B") is what names a group
   // everywhere in the window: in S.collapsed, in data-group, in the menus.
-  const GROUP_PATH_HELP = 'To put a group inside another group, write both names with a / between them, like Player / Stats.';
+  const groupPathHelp = () => tStr('caelbit.entry.group_help', null, 'To put a group inside another group, separate names with /, like Player / Stats.');
   const groupParts = name => String(name || '').split('/').map(s => s.trim()).filter(Boolean);
   const groupKey = parts => parts.join(' / ');
   const groupPath = name => groupKey(groupParts(name));
@@ -944,19 +1039,24 @@
   }
 
   // The three ways an entry can be frozen: [key in the table file, name, what it means, mark in the table].
-  const FREEZE_WAYS = [
+  const FREEZE_WAY_DEFS = [
     ['hold', 'Hold at one value', 'The value is kept at the number it had when you froze it.', ''],
-    ['no_drop', "Don't let it drop", 'The value may rise, and is put back when it falls. For health: healing still works and damage is undone.', '↑'],
-    ['no_rise', "Don't let it rise", 'The value may fall, and is put back when it rises.', '↓'],
+    ['no_drop', "Don't let it drop", 'The value may rise, and is restored when it falls. For health: healing still works and damage is undone.', '↑'],
+    ['no_rise', "Don't let it rise", 'The value may fall, and is restored when it rises.', '↓'],
   ];
+  const freezeWays = () => FREEZE_WAY_DEFS.map(([key, label, desc, mark]) => [
+    key,
+    tStr(`caelbit.entry.freeze_${key}`, null, label),
+    tStr(`caelbit.entry.freeze_${key}_desc`, null, desc),
+    mark,
+  ]);
   /** How an entry is frozen. Text and bytes are neither higher nor lower, so they are always held. */
-  const freezeWay = entry => (isNumeric(entry.type) && FREEZE_WAYS.some(w => w[0] === entry.freeze) ? entry.freeze : 'hold');
+  const freezeWay = entry => (isNumeric(entry.type) && FREEZE_WAY_DEFS.some(w => w[0] === entry.freeze) ? entry.freeze : 'hold');
   const freezeTitle = entry => {
-    const all = (entry.copies || []).length ? ', in every copy' : '';
     const way = freezeWay(entry);
-    if (way === 'no_drop') return `Freeze: this value may rise, and is put back when it falls${all}`;
-    if (way === 'no_rise') return `Freeze: this value may fall, and is put back when it rises${all}`;
-    return `Freeze: keep this value fixed${all}`;
+    if (way === 'no_drop') return tStr('caelbit.table.freeze_no_drop', null, 'Freeze: this value may rise, and is restored when it falls');
+    if (way === 'no_rise') return tStr('caelbit.table.freeze_no_rise', null, 'Freeze: this value may fall, and is restored when it rises');
+    return tStr('caelbit.table.freeze_hold', null, 'Freeze: keep this value fixed');
   };
 
   // ---- entries that can't be read right now: the table shows ?? for them. The game may not have
@@ -966,10 +1066,9 @@
   // about the game goes on working: selecting, editing, moving, deleting, and letting go of a freeze.
   const isGone = id => { const v = S.vals.get(id); return !!(S.attached && v && v.error); };
   const withoutGone = ids => ids.filter(id => !isGone(id));
-  const CANT_BE_READ = "can't be read right now";
-  const NONE_READ = 'None of these can be read right now';
+  const noneReadText = () => tStr('caelbit.table.none_read', null, 'None of these can be read right now');
   /** What is said about `n` entries that were left out of something for several (nothing for 0). */
-  const leftAlone = n => (n ? `${plural(n, 'entry', 'entries')} ${CANT_BE_READ} and ${n === 1 ? 'was' : 'were'} left alone.` : '');
+  const leftAlone = n => (n ? tStr('caelbit.table.left_alone', { entries: tCount('caelbit.count.entries', n) }, `${tCount('caelbit.count.entries', n)} could not be read right now and skipped.`) : '');
   const entryFrozen = id => {
     const v = S.vals.get(id);
     if (v) return v.frozen;
@@ -989,8 +1088,8 @@
     tr.classList.toggle('gone', gone);
     cb.disabled = gone && !cb.checked;
     const hint = !gone ? freezeTitle(entry)
-      : cb.checked ? `Frozen, but it ${CANT_BE_READ}. The freeze goes on when it can. Click to let go of it.`
-        : `It ${CANT_BE_READ}, so it can't be frozen`;
+      : cb.checked ? tStr('caelbit.table.frozen_gone_hint', null, 'Frozen, but it cannot be read right now. The freeze resumes when it can. Click to unfreeze.')
+        : tStr('caelbit.table.cant_freeze_gone', null, 'It cannot be read right now, so it cannot be frozen');
     if (cb.title !== hint) cb.title = hint;
   }
 
@@ -1031,26 +1130,27 @@
   // ---- a multiplier: how many times larger a game keeps a number than it shows it. An entry that
   // has one (entry.multiplier) shows and takes the game's number, and so does everything else in
   // the table; what is in memory comes with the value (in_memory), for the hints.
-  const NO_COMMAS = ' Type it without commas between the thousands. Decimals can have a point or a comma in front, as in 1.5 or 1,5.';
   /** The multiplier a text stands for, or null for none (nothing typed, or 1). A sentence is thrown
    *  for a text that can't be one; the back end has the same limits. */
   const multiplierOf = text => {
     if (!text.trim()) return null;
     const n = numberOf(text);
     const fits = n != null && n > 0 && n < 1e15 && Number(n.toFixed(15)) === n && Number(n.toPrecision(15)) === n;
-    if (!fits) throw new Error('The multiplier has to be a number above 0, with at most 15 digits.' + (n == null && text.includes(',') ? NO_COMMAS : ''));
+    if (!fits) throw new Error(tStr('caelbit.entry.err_bad_mult', null, 'The multiplier must be a number above 0 with at most 15 digits.'));
     return n === 1 ? null : n;
   };
   /** What the hints say about a value besides the value itself: the number behind a name, and
    *  what is in memory. Empty when there is nothing to say. */
   const behindValue = (v, named) => {
     const memory = v.in_memory != null;
-    if (named) return `The number is ${v.value}${memory ? ` (${v.in_memory} in memory)` : ''}.`;
-    return memory ? `In memory: ${v.in_memory}` : '';
+    if (named) {
+      return tStr('caelbit.table.value_number_behind', { value: v.value }, `The number is ${v.value}.`)
+        + (memory ? ` (${tStr('caelbit.table.value_in_memory', { value: v.in_memory }, `In memory: ${v.in_memory}`)})` : '');
+    }
+    return memory ? tStr('caelbit.table.value_in_memory', { value: v.in_memory }, `In memory: ${v.in_memory}`) : '';
   };
 
   const isPlainAddress = entry => !entry.pattern && !(entry.offsets || []).length && entry.address != null && parseHex(entry.address) != null;
-  const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 
   function renderTable() {
     const t = S.table;
@@ -1091,10 +1191,12 @@
               type: 'button',
               class: 'caret disclosure-btn',
               'aria-expanded': String(!isCollapsed),
-              'aria-label': (isCollapsed ? 'Expand ' : 'Collapse ') + neutralizeBidi(name),
+              'aria-label': isCollapsed
+                ? tStr('caelbit.a11y.expand_group', { name: neutralizeBidi(name) }, `Expand ${neutralizeBidi(name)}`)
+                : tStr('caelbit.a11y.collapse_group', { name: neutralizeBidi(name) }, `Collapse ${neutralizeBidi(name)}`),
             }, chevronSvg(!isCollapsed)),
             h('span', { class: 'gname-text', text: name }),
-            h('span', { class: 'gcount muted', text: own ? `  (${own})` : '' }));
+            h('span', { class: 'gcount muted', text: own ? `  (${fmtInt(own)})` : '' }));
           tr.append(label);
         } else if (!colShown(c)) {
           // hidden column
@@ -1109,18 +1211,18 @@
     const entryRows = ({ id, entry, frozen }, depth) => {
       const copies = entry.copies || [];
       const cb = h('input', { type: 'checkbox', checked: frozen });
-      const way = FREEZE_WAYS.find(w => w[0] === freezeWay(entry));
+      const way = freezeWays().find(w => w[0] === freezeWay(entry));
       const wayMark = h('span', { class: 'frz-way', text: way[3], title: way[3] ? `${way[1]}. ${way[2]}` : null });
-      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', title: 'Show or hide the linked copies', text: '+' + plural(copies.length, 'copy', 'copies') }) : null;
+      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', title: tStr('caelbit.table.copies_chip_title', null, 'Show or hide the linked copies'), text: '+' + tCount('caelbit.count.copies', copies.length) }) : null;
       const tr = indent(h('tr', { 'data-id': id, 'data-depth': depth, class: [frozen ? 'frozen' : '', S.entrySel.has(id) ? 'sel' : '', depth ? 'in-group' : ''].join(' ') },
         inOrder({
           freeze: h('td', { class: 'c-frz' }, cb, wayMark),
           // (the tag for linked copies sits by the address; without the Address column, by the name)
           name: h('td', { class: 'name' }, entry.name, byAddress ? null : chip),
-          type: h('td', { class: 'type', title: typeHint(entry) }, SHORT[entry.type] || entry.type,
+          type: h('td', { class: 'type', title: typeHint(entry) }, shortType(entry.type),
             entry.multiplier ? h('span', { class: 'mult', text: ` ×${entry.multiplier}` }) : null),
           // (has-names: a small arrow after the value says there is a list of names behind it)
-          value: h('td', { class: 'val' + (namesMap(entry) ? ' has-names' : ''), title: 'Click to change' }, h('span', { class: 'v' }), h('span', { class: 'diff hidden' })),
+          value: h('td', { class: 'val' + (namesMap(entry) ? ' has-names' : ''), title: tStr('caelbit.table.click_to_change', null, 'Click to change') }, h('span', { class: 'v' }), h('span', { class: 'diff hidden' })),
           address: h('td', { class: 'addr', 'data-plain': isPlainAddress(entry) ? '1' : null }, byAddress ? chip : null, h('span', { class: 'expr', text: addrText(entry) }), h('span', { class: 'resolved' })),
           hotkeys: h('td', { class: 'keys' }, hotkeyText(entry).map(k => h('span', { class: 'chip', text: k }))),
           // one line of the notes; pointing at the cell shows all of them (see showNoteTip)
@@ -1144,7 +1246,7 @@
             inOrder({
               freeze: h('td', { class: 'c-frz' }),
               // (a copy is known by where it is: without the Address column, that goes after its name)
-              name: h('td', { class: 'name' }, `copy ${k + 1}`, byAddress ? null : h('span', { class: 'copy-at', text: c })),
+              name: h('td', { class: 'name' }, tStr('caelbit.table.copy_label', { index: fmtInt(k + 1) }, `copy ${k + 1}`), byAddress ? null : h('span', { class: 'copy-at', text: c })),
               type: h('td', { class: 'type' }),
               value: h('td', { class: 'val' }, h('span', { class: 'v' })),
               address: h('td', { class: 'addr', title: c }, h('span', { class: 'expr', text: c }), h('span', { class: 'resolved' })),
@@ -1173,11 +1275,11 @@
     };
     draw(tree);
     show($('#entry-empty'), t.entries.length === 0);
-    $('#tab-table-n').textContent = t.entries.length ? String(t.entries.length) : '';
+    $('#tab-table-n').textContent = t.entries.length ? fmtInt(t.entries.length) : '';
     const summaryEl = $('#status-summary');
     if (summaryEl) {
       const n = t.entries.length;
-      summaryEl.textContent = n ? plural(n, 'entry', 'entries') : '';
+      summaryEl.textContent = n ? tCount('caelbit.count.entries', n) : '';
     }
     updateEntrySel();
     syncGroupBoxes();
@@ -1193,7 +1295,9 @@
   function syncFoldAll() {
     const btn = $('#btn-fold-all');
     const open = anyGroupOpen();
-    const does = open ? 'Collapse all groups' : 'Expand all groups';
+    const does = open
+      ? tStr('caelbit.a11y.collapse_all_groups', null, 'Collapse all groups')
+      : tStr('caelbit.a11y.expand_all_groups', null, 'Expand all groups');
     show(btn, groupNames().length > 0);
     btn.classList.toggle('all-folded', !open);
     btn.setAttribute('aria-expanded', String(open));
@@ -1215,16 +1319,17 @@
   //   fixed   it always has this width and can't be dragged
   //   always  it can't be switched off
   const COLS = [
-    { key: 'freeze', label: 'Freeze', th: 'c-frz', fixed: '58px' },
-    { key: 'name', label: 'Name', th: 'c-name', min: 80, always: true },
+    { key: 'freeze', labelKey: 'caelbit.table.col_freeze', label: 'Freeze', th: 'c-frz', fixed: '58px' },
+    { key: 'name', labelKey: 'caelbit.table.col_name', label: 'Name', th: 'c-name', min: 80, always: true },
     // room for "4 bytes" in the smallest window, and for "8 bytes ± ×100000" in the one CaelBit starts with
-    { key: 'type', label: 'Type', th: 'c-type', min: 56, usual: 'min(calc(28.6vw - 214px), 152px)' },
-    { key: 'value', label: 'Value', th: 'c-val', min: 64 },
-    { key: 'address', label: 'Address', th: 'c-addr', min: 80, usual: 'calc(8px + 14vw)' },
+    { key: 'type', labelKey: 'caelbit.table.col_type', label: 'Type', th: 'c-type', min: 56, usual: 'min(calc(28.6vw - 214px), 152px)' },
+    { key: 'value', labelKey: 'caelbit.table.col_value', label: 'Value', th: 'c-val', min: 64 },
+    { key: 'address', labelKey: 'caelbit.table.col_address', label: 'Address', th: 'c-addr', min: 80, usual: 'calc(8px + 14vw)' },
     // room for "Ctrl+F1" in the smallest window and for "Ctrl+Shift+F5" in the one CaelBit starts with
-    { key: 'hotkeys', label: 'Hotkeys', th: 'c-keys', min: 80, usual: 'min(calc(14.3vw - 63px), 126px)' },
-    { key: 'notes', label: 'Notes', th: 'c-notes', min: 56 },
+    { key: 'hotkeys', labelKey: 'caelbit.table.col_hotkeys', label: 'Hotkeys', th: 'c-keys', min: 80, usual: 'min(calc(14.3vw - 63px), 126px)' },
+    { key: 'notes', labelKey: 'caelbit.table.col_notes', label: 'Notes', th: 'c-notes', min: 56 },
   ];
+  const colLabel = c => tStr(c.labelKey, null, c.label);
   const USUAL_COLS = ['freeze', 'name', 'type', 'value', 'notes']; // shown unless the user chose others
   const COL_MAX = 2000; // the widest a column can be dragged, in pixels
   // The room that is always kept for the last column shown, in pixels. (With it, every column
@@ -1348,13 +1453,19 @@
     const again = () => openColumnMenu(x, y, from);
     const shown = shownCols();
     const at = from ? shown.indexOf(from) : -1;
+    const fromLabel = from ? colLabel(from) : '';
     const step = (way, to, stuck) => ({
-      label: `Move ${from.label} to the ${way}`, disabled: stuck, hint: `${from.label} is the ${way === 'left' ? 'first' : 'last'} column`,
+      label: way === 'left'
+        ? tStr('caelbit.table.move_col_left', { column: fromLabel }, `Move ${fromLabel} to the left`)
+        : tStr('caelbit.table.move_col_right', { column: fromLabel }, `Move ${fromLabel} to the right`),
+      disabled: stuck,
+      hint: '',
       action: () => { moveColumn(from, to); again(); },
     });
     openMenu(x, y, [
       ...allCols().map(c => ({
-        label: c.label, checked: colShown(c), disabled: !!c.always, hint: `${c.label} is always shown: the group headings are in it`,
+        label: colLabel(c), checked: colShown(c), disabled: !!c.always,
+        hint: tStr('caelbit.table.col_always_hint', { column: colLabel(c) }, `${colLabel(c)} is always shown because group headings live in it`),
         action: () => {
           colShown(c) ? S.cols.shown.delete(c.key) : S.cols.shown.add(c.key);
           columnsChanged();
@@ -1364,7 +1475,9 @@
       '-',
       ...(at < 0 ? [] : [step('left', at - 1, at === 0), step('right', at + 2, at === shown.length - 1), '-']),
       {
-        label: 'Back to the usual columns, order and widths', disabled: usualColumns(), hint: 'The table has its usual columns, in their usual order and at their usual widths',
+        label: tStr('caelbit.table.reset_cols', null, 'Reset columns, order, and widths'),
+        disabled: usualColumns(),
+        hint: tStr('caelbit.table.reset_cols_hint', null, 'The table already uses its default columns, order, and widths'),
         action: () => {
           S.cols.shown = new Set(USUAL_COLS);
           S.cols.order = COLS.map(c => c.key);
@@ -1373,7 +1486,7 @@
           again();
         },
       },
-    ], 'Columns');
+    ], tStr('caelbit.ctx.columns_title', null, 'Columns'));
   }
 
   /**
@@ -1383,7 +1496,7 @@
    */
   function wireColumnMoving(c) {
     const th = colHead(c);
-    th.title = [th.title, 'Drag to move this column. Right-click for the list of columns.'].filter(Boolean).join('\n');
+    th.title = [th.title, tStr('caelbit.table.col_move_hint', null, 'Drag to move this column. Right-click for the list of columns.')].filter(Boolean).join('\n');
     th.addEventListener('pointerdown', e => {
       if (e.button !== 0 || e.target.closest('.col-grip, button')) return;
       const startX = e.clientX;
@@ -1436,7 +1549,7 @@
       wireColumnMoving(c);
       if (c.fixed) continue;
       const th = colHead(c);
-      const grip = h('span', { class: 'col-grip', title: 'Drag to make this column wider or narrower. Double-click for its usual width.' });
+      const grip = h('span', { class: 'col-grip', title: tStr('caelbit.table.col_drag_hint', null, 'Drag to resize this column. Double-click for default width.') });
       grip.addEventListener('pointerdown', e => {
         if (e.button !== 0) return;
         const startX = e.clientX;
@@ -1541,13 +1654,13 @@
       const differ = S.attached ? copies.filter(c => !c.same).length : 0;
       const named = S.attached && now.value_name != null && now.value_name === v.textContent;
       const behind = S.attached ? behindValue(now, named) : '';
-      return v.textContent + (behind && '\n' + behind) + (differ ? `\n${differ} of ${copies.length} copies hold a different value right now.` : '');
+      return v.textContent + (behind && '\n' + behind) + (differ ? '\n' + tStr('caelbit.table.copies_differ', { differ: fmtInt(differ), total: fmtInt(copies.length) }, `${differ} of ${copies.length} copies hold a different value right now.`) : '');
     }
     if (cell.classList.contains('addr')) {
       // what is written, where that is right now, and how many copies are linked to it
       const expr = $('.expr', cell), now = $('.resolved', cell);
       const copies = item ? (item.entry.copies || []).length : 0;
-      return [expr && expr.textContent, now && now.textContent ? '= ' + now.textContent : null, copies ? '+ ' + plural(copies, 'linked copy', 'linked copies') : null].filter(Boolean).join('\n') || null;
+      return [expr && expr.textContent, now && now.textContent ? '= ' + now.textContent : null, copies ? '+ ' + tCount('caelbit.count.linked_copies', copies) : null].filter(Boolean).join('\n') || null;
     }
     return null;
   }
@@ -1596,7 +1709,7 @@
       if (box.checked !== checked) box.checked = checked;
       if (box.indeterminate !== some) box.indeterminate = some;
       box.disabled = n === 0;
-      box.title = n ? 'Freeze or unfreeze every entry in this group, the groups inside it included' : NONE_READ;
+      box.title = n ? tStr('caelbit.table.group_freeze_title', null, 'Freeze or unfreeze every entry in this group, including nested groups') : noneReadText();
     }
   }
 
@@ -1607,7 +1720,7 @@
   async function setGroupFrozen(path, on) {
     const ids = idsInGroup(path);
     if (on == null) on = !allFrozen(ids);
-    if (on && !S.attached) { toast('Choose a program first.'); syncGroupBoxes(); return; }
+    if (on && !S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); syncGroupBoxes(); return; }
     groupBusy.add(path);
     try {
       // what the window knows, until the next look at the table's values
@@ -1624,7 +1737,7 @@
 
   /** Freeze checkbox: applies to every selected entry when the row is part of a multi-selection. */
   async function setFreeze(id, on, cb) {
-    if (on && !S.attached) { cb.checked = false; toast('Choose a program first.'); return; }
+    if (on && !S.attached) { cb.checked = false; toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const all = S.entrySel.has(id) && S.entrySel.size > 1 ? [...S.entrySel] : [id];
     const ids = on ? withoutGone(all) : all;
     try {
@@ -1677,7 +1790,7 @@
         if (res.textContent !== txt) res.textContent = txt;
         const copies = v.copies || [];
         // (a cell the hover box is on, or about to be, goes without its own hint meanwhile: onCellHover)
-        const title = $('.expr', atd).textContent + (v.addr != null ? '\n= ' + hexA(v.addr) : '') + (copies.length ? '\n+ ' + plural(copies.length, 'linked copy', 'linked copies') : '');
+        const title = $('.expr', atd).textContent + (v.addr != null ? '\n= ' + hexA(v.addr) : '') + (copies.length ? '\n+ ' + tCount('caelbit.count.linked_copies', copies.length) : '');
         if (atd !== note.cell && atd.title !== title) atd.title = title;
         copies.forEach((c, k) => {
           const crow = $(`#entry-table tr.copy-row[data-parent="${v.id}"][data-k="${k}"]`);
@@ -1686,7 +1799,9 @@
           const ctext = !S.attached ? '—' : c.error ? '??' : c.value;
           if ($('.v', ctd).textContent !== ctext) $('.v', ctd).textContent = ctext;
           ctd.classList.toggle('err-val', S.attached && (!!c.error || !c.same));
-          ctd.title = c.error || (c.same ? 'Same as the main value' : 'Different from the main value');
+          ctd.title = c.error || (c.same
+            ? tStr('caelbit.table.copy_same', null, 'Same as the main value')
+            : tStr('caelbit.table.copy_diff', null, 'Different from the main value'));
           const cres = $('.resolved', crow);
           const ct = c.addr != null && parseHex(c.expr) !== c.addr ? hexA(c.addr) : '';
           if (cres.textContent !== ct) cres.textContent = ct;
@@ -1709,9 +1824,9 @@
         if (diff.textContent !== dtext) diff.textContent = dtext;
         if (td !== note.cell) {
           const behind = S.attached && !gone ? behindValue(v, named) : '';
-          td.title = gone ? `The game may not have this right now. It can't be changed or frozen until it can be read again.\n${v.error}`
-            : differ ? `${differ} of ${copies.length} copies hold a different value right now. Click to change all of them.`
-              : behind ? `${behind.replace(/\.$/, '')}. Click to change.` : 'Click to change';
+          td.title = gone ? `${tStr('caelbit.table.cant_read_now', null, 'cannot be read right now')}\n${v.error}`
+            : differ ? tStr('caelbit.table.copies_differ_click', { differ: fmtInt(differ), total: fmtInt(copies.length) }, `${differ} of ${copies.length} copies hold a different value right now. Click to change all of them.`)
+              : behind ? `${behind.replace(/\.$/, '')}. ${tStr('caelbit.table.click_to_change', null, 'Click to change')}` : tStr('caelbit.table.click_to_change', null, 'Click to change');
         }
       }
       syncGroupBoxes(); // entries may have been frozen or unfrozen one by one, by a hotkey or by Claude
@@ -1729,12 +1844,14 @@
     const link = $('#btn-entry-link');
     const one = n === 1 && S.table ? S.table.entries.find(e => e.id === [...S.entrySel][0]) : null;
     const unlink = !!(one && (one.entry.copies || []).length);
-    link.textContent = unlink ? 'Unlink copies' : 'Link copies';
+    link.textContent = unlink
+      ? tStr('caelbit.table.unlink_copies', null, 'Unlink copies')
+      : tStr('caelbit.table.link_copies', null, 'Link copies');
     link.disabled = !(n >= 2 || unlink);
     link.title = unlink
-      ? 'Split the linked copies back into separate entries'
-      : 'Make the selected entries one entry. Use this when the game keeps the same value in several places: linked copies are changed, frozen and hotkeyed together.';
-    $('#entry-sel').textContent = n > 1 ? `${n} selected · click a value to change them all` : '';
+      ? tStr('caelbit.table.unlink_copies_title', null, 'Split the linked copies back into separate entries')
+      : tStr('caelbit.table.link_copies_title', null, 'Combine the selected entries into one entry so linked copies are changed, frozen, and hotkeyed together.');
+    $('#entry-sel').textContent = n > 1 ? tStr('caelbit.table.selected_multi', { count: fmtInt(n) }, `${n} selected · click a value to change them all`) : '';
   }
 
   function visibleEntryIds() {
@@ -1792,7 +1909,7 @@
    * writes nothing. Esc throws the edit away.
    */
   function startValueEdit(id, td, ids) {
-    if (!S.attached) { toast('Choose a program first.'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     if (S.editing === id) return;
     const left = ids.length - withoutGone(ids).length;
     ids = withoutGone(ids);
@@ -1802,13 +1919,16 @@
     S.editing = id;
     const others = ids.filter(x => x !== id).map(x => $(`#entry-table tr[data-id="${x}"] td.val`)).filter(Boolean);
     others.forEach(c => { c.classList.add('multi-target'); });
-    const inp = h('input', { type: 'text', value: current, spellcheck: 'false', title: ids.length > 1 ? `Enter, or clicking somewhere else, changes all ${ids.length} selected entries` : '' });
+    const inlineStatusMsg = ids.length > 1
+      ? tStr('caelbit.entry.set_value_inline_status', { count: fmtInt(ids.length) }, `Type the value, then press Enter or click away to change all ${fmtInt(ids.length)} selected entries (Esc to cancel).`)
+      : '';
+    const inp = h('input', { type: 'text', dir: 'ltr', value: current, spellcheck: 'false', title: inlineStatusMsg });
     const saved = [...td.childNodes];
     td.replaceChildren(inp);
     const st = $('#status-text');
     const before = [st.textContent, st.className];
     if (ids.length > 1) {
-      st.textContent = `Type the value, then press Enter or click somewhere else to change all ${ids.length} selected entries (Esc to cancel).`;
+      st.textContent = inlineStatusMsg;
       st.className = '';
     }
     inp.focus();
@@ -1823,7 +1943,7 @@
       if (S.cancelEdit === finish) S.cancelEdit = null;
       others.forEach(c => { c.classList.remove('multi-target'); });
       if (td.isConnected) td.replaceChildren(...saved);
-      if (ids.length > 1 && st.textContent.startsWith('Type the value')) [st.textContent, st.className] = before;
+      if (ids.length > 1 && st.textContent === inlineStatusMsg) [st.textContent, st.className] = before;
       refreshTableValues();
     };
     // a redraw of the table takes the box away: the half-typed text is dropped, never written
@@ -1834,7 +1954,7 @@
       try {
         const res = await invoke(cmd, args);
         finish();
-        if (ids.length > 1 || left) afterWrite(res, `Changed ${plural(ids.length, 'entry', 'entries')}. ${leftAlone(left)}`.trim());
+        if (ids.length > 1 || left) afterWrite(res, `${tStr('caelbit.entry.set_value_changed', { places: tCount('caelbit.count.entries', ids.length) }, `Changed ${tCount('caelbit.count.entries', ids.length)}.`)} ${leftAlone(left)}`.trim());
         else if (res.warning) toast(res.warning, 'error', 9000);
       } catch (err) {
         fail(err);
@@ -1899,7 +2019,7 @@
     const asNumber = text => numberOf(text) != null || (!!entry.hex && isInt(entry.type) && /^[+-]?[0-9a-f]+$/i.test(text.trim()));
 
     const space = h('div', { class: 'pick-space' });
-    const none = h('div', { class: 'pick-none hidden', text: 'No name on the list matches. A number can still be typed.' });
+    const none = h('div', { class: 'pick-none hidden', text: tStr('caelbit.entry.names_empty_hint', null, 'No name on the list matches. A number can still be typed.') });
     const list = h('div', { class: 'pick-list', role: 'listbox' }, space, none);
     const el = h('div', { class: 'pick-pop val-pop' }, list);
     el.style.setProperty('--pick-row', PICK_ROW + 'px');
@@ -2020,27 +2140,35 @@
   /** One value for several entries (toolbar "Set value…" or Enter). */
   function openSetValueDialog(ids) {
     if (!ids.length || !S.table) return;
-    if (!S.attached) { toast('Choose a program first.'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const left = ids.length - withoutGone(ids).length;
     ids = withoutGone(ids);
     if (!ids.length) { toast(leftAlone(left)); return; }
     const items = S.table.entries.filter(e => ids.includes(e.id));
-    const types = [...new Set(items.map(e => SHORT[e.entry.type] || e.entry.type))];
+    const types = [...new Set(items.map(e => shortType(e.entry.type)))];
     const places = items.reduce((n, e) => n + 1 + (e.entry.copies || []).length, 0);
     // One entry that has names for its values: a name can be typed too, and the box offers them.
     // (The list under a value in the table is the place for a long list; here it is the
     // browser's own list of suggestions, for up to a few hundred names.)
     const pairs = items.length === 1 ? namePairs(namesMap(items[0].entry)) : [];
     const offered = pairs.length && pairs.length <= 500 ? h('datalist', { id: 'set-names' }, pairs.map(([number, name]) => h('option', { value: name, label: number }))) : null;
-    const inp = h('input', { type: 'text', spellcheck: 'false', placeholder: pairs.length ? 'new value, or a name from its list' : 'new value', list: offered ? 'set-names' : null });
+    const inp = h('input', {
+      type: 'text',
+      dir: 'ltr',
+      spellcheck: 'false',
+      placeholder: pairs.length
+        ? tStr('caelbit.entry.set_value_placeholder_names', null, 'new value, or a name from its list')
+        : tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
+      list: offered ? 'set-names' : null,
+    });
     const go = async () => {
       const res = await invoke('entries_set_value', { ids, text: inp.value });
-      afterWrite(res, `Changed ${plural(places, 'place', 'places')} in memory.`);
+      afterWrite(res, tStr('caelbit.entry.set_value_changed', { places: tCount('caelbit.count.places', places) }, `Changed ${tCount('caelbit.count.places', places)} in memory.`));
       refreshTableValues();
     };
     const label = items.length === 1
-      ? `New value for "${items[0].entry.name}"` + (places > 1 ? ` and its ${plural(places - 1, 'copy', 'copies')}:` : ':')
-      : `New value for ${items.length} entries (${plural(places, 'place', 'places')} in memory):`;
+      ? tStr('caelbit.entry.set_value_one', { name: neutralizeBidi(items[0].entry.name) }, `New value for "${neutralizeBidi(items[0].entry.name)}":`)
+      : tStr('caelbit.entry.set_value_many', { count: tCount('caelbit.count.entries', items.length), places: tCount('caelbit.count.places', places) }, `New value for ${tCount('caelbit.count.entries', items.length)} (${tCount('caelbit.count.places', places)} in memory):`);
     let m;
     inp.addEventListener('keydown', async e => {
       if (e.key !== 'Enter') return;
@@ -2048,11 +2176,14 @@
       try { await go(); m.close(); } catch (err) { fail(err); }
     });
     m = openModal({
-      title: 'Set value',
+      title: tStr('caelbit.entry.set_value_title', null, 'Set value'),
       body: [h('p', { text: label }), inp, offered,
-        left ? h('p', { class: 'help', text: `${plural(left, 'entry', 'entries')} ${CANT_BE_READ} and ${left === 1 ? 'is' : 'are'} left alone.` }) : null,
-        types.length > 1 ? h('p', { class: 'help', text: `These entries have different types (${types.join(', ')}); each one gets the value in its own type.` }) : null],
-      buttons: [{ label: 'Cancel' }, { label: 'Set', kind: 'primary', onClick: go }],
+        left ? h('p', { class: 'help', text: leftAlone(left) }) : null,
+        types.length > 1 ? h('p', { class: 'help', text: tStr('caelbit.entry.set_value_multi_types', { types: types.join(', ') }, `These entries have different types (${types.join(', ')}); each one receives the value in its own type.`) }) : null],
+      buttons: [
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
+        { label: tStr('caelbit.entry.set_value_btn', null, 'Set'), kind: 'primary', onClick: go },
+      ],
     });
   }
 
@@ -2063,12 +2194,16 @@
       const it = S.table.entries.find(e => e.id === ids[0]);
       if (!it || !(it.entry.copies || []).length) return;
       const tok = S.stateToken;
-      if (!(await confirmBox('Unlink copies', `Split "${it.entry.name}" back into ${it.entry.copies.length + 1} separate entries?`, 'Unlink')) || S.stateToken !== tok) return;
+      if (!(await confirmBox(
+        tStr('caelbit.entry.unlink_title', null, 'Unlink copies'),
+        tStr('caelbit.entry.unlink_msg', { name: neutralizeBidi(it.entry.name), count: fmtInt(it.entry.copies.length + 1) }, `Split "${neutralizeBidi(it.entry.name)}" back into ${it.entry.copies.length + 1} separate entries?`),
+        tStr('caelbit.entry.unlink_btn', null, 'Unlink'),
+      )) || S.stateToken !== tok) return;
       try {
         const newIds = await invoke('entry_unlink', { id: ids[0] });
         S.entrySel = new Set([ids[0], ...newIds]);
         await loadTable();
-        toast('Unlinked. Each copy is a separate entry again.', 'ok');
+        toast(tStr('caelbit.entry.unlinked_toast', null, 'Unlinked. Each copy is a separate entry again.'), 'ok');
       } catch (e) { fail(e); }
       return;
     }
@@ -2079,7 +2214,7 @@
       S.expanded.add(id);
       await loadTable();
       const it = S.table.entries.find(e => e.id === id);
-      toast(`Linked. "${it ? it.entry.name : 'The entry'}" now changes ${ids.length} places together. Use Edit… to rename it.`, 'ok', 6000);
+      toast(tStr('caelbit.entry.linked_toast', { name: neutralizeBidi(it ? it.entry.name : tStr('caelbit.entry.new_name', null, 'New entry')), count: fmtInt(ids.length) }, `Linked. "${it ? it.entry.name : 'The entry'}" now changes ${ids.length} places together. Use Edit… to rename it.`), 'ok', 6000);
     } catch (e) { fail(e); }
   }
 
@@ -2087,13 +2222,22 @@
     const ids = [...S.entrySel];
     if (!ids.length) return;
     const tok = S.stateToken;
-    const ok = await confirmBox('Delete entries', ids.length === 1 ? 'Delete this entry from the table?' : `Delete ${ids.length} entries from the table?`, 'Delete', true);
+    const ok = await confirmBox(
+      tStr('caelbit.entry.delete_title', null, 'Delete entries'),
+      ids.length === 1
+        ? tStr('caelbit.entry.delete_one_msg', null, 'Delete this entry from the table?')
+        : tStr('caelbit.entry.delete_many_msg', { count: fmtInt(ids.length) }, `Delete ${ids.length} entries from the table?`),
+      tStr('caelbit.entry.delete_btn', null, 'Delete'),
+      true,
+    );
     if (!ok || S.stateToken !== tok) return;
     try {
       await invoke('entry_delete', { ids });
       S.entrySel.clear();
       await loadTable();
-      announce(ids.length === 1 ? 'Deleted 1 entry.' : `Deleted ${ids.length} entries.`);
+      announce(ids.length === 1
+        ? tStr('caelbit.entry.deleted_one', null, 'Deleted 1 entry.')
+        : tStr('caelbit.entry.deleted_many', { count: fmtInt(ids.length) }, `Deleted ${ids.length} entries.`));
     } catch (e) { fail(e); }
   }
 
@@ -2143,16 +2287,20 @@
   const MOUSE_NAMES = { 1: 'MouseMiddle', 3: 'Mouse4', 4: 'Mouse5' };
 
   function hotkeyRow(hk, onRemove) {
-    const keys = h('input', { type: 'text', class: 'keys', value: hk.keys || '', placeholder: 'e.g. Ctrl+F1', spellcheck: 'false' });
-    const rec = h('button', { class: 'btn small rec', text: 'Record', title: 'Press this, then press the key combination' });
-    const action = h('select', {}, ACTIONS.map(([k, l]) => h('option', { value: k, text: l })));
+    const keys = h('input', { type: 'text', dir: 'ltr', class: 'keys', value: hk.keys || '', placeholder: tStr('caelbit.entry.hotkey_placeholder', null, 'e.g. Ctrl+F1'), spellcheck: 'false' });
+    const rec = h('button', { class: 'btn small rec', text: tStr('caelbit.entry.hotkey_record', null, 'Record'), title: tStr('caelbit.entry.hotkey_recording', null, 'Press keys…') });
+    const action = h('select', {}, actions().map(([k, l]) => h('option', { value: k, text: l })));
     action.value = hk.action || 'toggle_freeze';
-    const val = h('input', { type: 'text', value: hk.value || '', placeholder: 'value', spellcheck: 'false' });
-    const del = h('button', { class: 'btn small', text: '✕', title: 'Remove this hotkey' });
+    const val = h('input', { type: 'text', dir: 'ltr', value: hk.value || '', placeholder: tStr('caelbit.entry.hotkey_val_placeholder', null, 'value'), spellcheck: 'false' });
+    const del = h('button', { class: 'btn small', text: '✕', title: tStr('caelbit.entry.hotkey_remove', null, 'Remove this hotkey'), 'aria-label': tStr('caelbit.entry.hotkey_remove', null, 'Remove this hotkey') });
     const syncVal = () => {
       const a = action.value;
       val.disabled = !(a === 'set' || a === 'increase' || a === 'decrease');
-      val.placeholder = a === 'set' ? 'value' : a === 'increase' || a === 'decrease' ? 'amount (default: step)' : '';
+      val.placeholder = a === 'set'
+        ? tStr('caelbit.entry.hotkey_val_placeholder', null, 'value')
+        : a === 'increase' || a === 'decrease'
+          ? tStr('caelbit.entry.hotkey_amount_placeholder', null, 'amount (default: step)')
+          : '';
     };
     action.addEventListener('change', syncVal);
     syncVal();
@@ -2160,14 +2308,14 @@
     rec.addEventListener('click', () => {
       if (stop) { stop(); return; }
       rec.classList.add('on');
-      rec.textContent = 'Press keys…';
+      rec.textContent = tStr('caelbit.entry.hotkey_recording', null, 'Press keys…');
       const onKey = e => {
         if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
         e.preventDefault();
         e.stopPropagation();
         if (e.code === 'Escape') { stop(); return; }
         const name = keyNameFromCode(e.code);
-        if (!name) { toast(`That key (${e.code}) can't be used as a hotkey.`); return; }
+        if (!name) { toast(tStr('caelbit.entry.hotkey_bad_key', { code: e.code }, `That key (${e.code}) cannot be used as a hotkey.`)); return; }
         keys.value = (e.ctrlKey ? 'Ctrl+' : '') + (e.shiftKey ? 'Shift+' : '') + (e.altKey ? 'Alt+' : '') + name;
         stop();
       };
@@ -2182,7 +2330,7 @@
         window.removeEventListener('keydown', onKey, true);
         window.removeEventListener('mousedown', onMouse, true);
         rec.classList.remove('on');
-        rec.textContent = 'Record';
+        rec.textContent = tStr('caelbit.entry.hotkey_record', null, 'Record');
         stop = null;
       };
       window.addEventListener('keydown', onKey, true);
@@ -2195,120 +2343,123 @@
   }
 
   function openEntryEditor(existing, preset) {
-    const src = existing ? existing.entry : (preset || { name: 'New entry', type: 'u32', address: '' });
+    const defaultNewName = tStr('caelbit.entry.new_name', null, 'New entry');
+    const src = existing ? existing.entry : (preset || { name: defaultNewName, type: 'u32', address: '' });
     const groups = groupNames(); // whole paths, the groups other groups are in included
 
     const name = h('input', { type: 'text', value: src.name || '' });
     const vtype = h('select', {});
     fillVtypeSelect(vtype, src.type || 'u32');
     const length = h('input', { type: 'number', min: 1, max: 4096, value: src.length || 16 });
-    const lengthField = h('label', { class: 'field' }, h('span', { text: 'Length (bytes)' }), length);
+    const lengthField = h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_length', null, 'Length (bytes)') }), length);
 
     let mode = src.pattern ? 'pattern' : 'address';
-    const segA = h('button', { text: 'Address' });
-    const segP = h('button', { text: 'Byte pattern (signature)' });
+    const segA = h('button', { text: tStr('caelbit.entry.mode_address', null, 'Address') });
+    const segP = h('button', { text: tStr('caelbit.entry.mode_pattern', null, 'Byte pattern (signature)') });
     const seg = h('div', { class: 'seg' }, segA, segP);
 
-    const address = h('input', { type: 'text', value: src.address || '', placeholder: 'e.g. Game.exe+1A2B3C or 1F2A3B4C5D0', spellcheck: 'false', class: 'mono' });
-    const addrBox = h('div', { class: 'field wide' }, h('span', { text: 'Address' }), address,
-      h('div', { class: 'help', text: 'A hex address, or program-file + offset (stays valid between game restarts). You can also use [ ] to read a pointer, e.g. [Game.exe+1A2B]+18.' }));
+    const address = h('input', { type: 'text', dir: 'ltr', value: src.address || '', placeholder: tStr('caelbit.entry.addr_placeholder', null, 'e.g. Game.exe+1A2B3C or 1F2A3B4C5D0'), spellcheck: 'false', class: 'mono' });
+    const addrBox = h('div', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.field_address', null, 'Address') }), address,
+      h('div', { class: 'help', text: tStr('caelbit.entry.addr_help', null, 'A hex address, or program-file + offset (stays valid across restarts). You can also use [ ] to read a pointer, e.g. [Game.exe+1A2B]+18.') }));
 
     const p = src.pattern || {};
-    const pBytes = h('input', { type: 'text', value: p.bytes || '', placeholder: 'e.g. 48 8B 05 ?? ?? ?? ?? 48 85 C0', spellcheck: 'false', class: 'mono' });
-    const pModule = h('input', { type: 'text', value: p.module || '', placeholder: 'e.g. Game.exe (recommended)', spellcheck: 'false' });
+    const pBytes = h('input', { type: 'text', dir: 'ltr', value: p.bytes || '', placeholder: tStr('caelbit.entry.pat_bytes_placeholder', null, 'e.g. 48 8B 05 ?? ?? ?? ?? 48 85 C0'), spellcheck: 'false', class: 'mono' });
+    const pModule = h('input', { type: 'text', dir: 'ltr', value: p.module || '', placeholder: tStr('caelbit.entry.pat_module_placeholder', null, 'e.g. Game.exe (recommended)'), spellcheck: 'false' });
     const ripOn = h('input', { type: 'checkbox', checked: p.rip_disp != null });
     const ripDisp = h('input', { type: 'number', min: 0, value: p.rip_disp ?? 3 });
-    const ripEnd = h('input', { type: 'number', min: 0, value: p.rip_end ?? '', placeholder: 'auto' });
-    const pAdd = h('input', { type: 'text', value: p.add ? stripHex(p.add) : '', placeholder: '0', class: 'mono' });
+    const ripEnd = h('input', { type: 'number', min: 0, value: p.rip_end ?? '', placeholder: tStr('caelbit.entry.pat_auto', null, 'auto') });
+    const pAdd = h('input', { type: 'text', dir: 'ltr', value: p.add ? stripHex(p.add) : '', placeholder: '0', class: 'mono' });
     const ripFields = h('div', { class: 'ed-grid' },
-      h('label', { class: 'field' }, h('span', { text: 'Displacement at byte' }), ripDisp),
-      h('label', { class: 'field' }, h('span', { text: 'Instruction ends at byte' }), ripEnd));
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.pat_rip_disp', null, 'Displacement at byte') }), ripDisp),
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.pat_rip_end', null, 'Instruction ends at byte') }), ripEnd));
     const patBox = h('div', { class: 'wide' },
       h('div', { class: 'ed-grid' },
-        h('label', { class: 'field wide' }, h('span', { text: 'Bytes to search for (?? = any byte)' }), pBytes),
-        h('label', { class: 'field' }, h('span', { text: 'Search in program file' }), pModule),
-        h('label', { class: 'field' }, h('span', { text: 'Then add (hex)' }), pAdd),
-        h('label', { class: 'check wide' }, ripOn, 'Read the address from the instruction found (x64 "[rip+…]" code)'),
+        h('label', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.pat_bytes', null, 'Bytes to search for (?? = any byte)') }), pBytes),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.pat_module', null, 'Search in program file') }), pModule),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.pat_add', null, 'Then add (hex)') }), pAdd),
+        h('label', { class: 'check wide' }, ripOn, tStr('caelbit.entry.pat_rip', null, 'Read the address from the instruction found (x64 "[rip+…]" code)')),
         h('div', { class: 'wide' }, ripFields)),
-      h('div', { class: 'help', text: 'A pattern finds the spot again even after the game is updated. Copy it from a guide or a Cheat Engine script.' }));
+      h('div', { class: 'help', text: tStr('caelbit.entry.pat_help', null, 'A pattern finds the spot again even after the game is updated. Copy it from a guide or a Cheat Engine script.') }));
     ripOn.addEventListener('change', () => show(ripFields, ripOn.checked));
     show(ripFields, ripOn.checked);
 
     // offsets
-    const offWrap = h('div', { class: 'offsets' });
-    const addOff = h('button', { class: 'btn small', text: '+ Add offset' });
+    const offWrap = h('div', { class: 'offsets', dir: 'ltr' });
+    const addOff = h('button', { class: 'btn small', text: tStr('caelbit.entry.offsets_add', null, '+ Add offset') });
     const offInputs = [];
     const renderOffs = () => {
       offWrap.replaceChildren();
       offInputs.forEach((inp, i) => {
-        const del = h('button', { class: 'btn small icon-btn', text: '✕', title: 'Remove' });
+        const del = h('button', { class: 'btn small icon-btn', text: '✕', title: tStr('caelbit.ext.remove', null, 'Remove'), 'aria-label': tStr('caelbit.ext.remove', null, 'Remove') });
         del.addEventListener('click', () => { offInputs.splice(i, 1); renderOffs(); schedulePreview(); });
         offWrap.append(h('span', { class: 'arrow', text: '→' }), h('span', { class: 'off' }, inp, del));
       });
       offWrap.append(addOff);
     };
     const newOff = v => {
-      const inp = h('input', { type: 'text', value: v, placeholder: 'hex', spellcheck: 'false' });
+      const inp = h('input', { type: 'text', dir: 'ltr', value: v, placeholder: 'hex', spellcheck: 'false' });
       inp.addEventListener('input', () => schedulePreview());
       return inp;
     };
     (src.offsets || []).forEach(o => { offInputs.push(newOff(stripHex(o))); });
     addOff.addEventListener('click', () => { const i = newOff(''); offInputs.push(i); renderOffs(); i.focus(); });
     renderOffs();
-    const offBox = h('div', { class: 'field wide' }, h('span', { text: 'Pointer offsets (optional)' }), offWrap,
-      h('div', { class: 'help', text: 'For a pointer chain: at each step CaelBit reads the address stored at the current spot, then adds the offset (hex). Leave empty for a plain address.' }));
+    const offBox = h('div', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.offsets_label', null, 'Pointer offsets (optional)') }), offWrap,
+      h('div', { class: 'help', text: tStr('caelbit.entry.offsets_help', null, 'For a pointer chain: at each step CaelBit reads the address stored at the current spot, then adds the offset (hex). Leave empty for a plain address.') }));
 
     // linked copies
     const copyWrap = h('div', { class: 'copies-list' });
     const copyInputs = [];
-    const addCopyBtn = h('button', { class: 'btn small', text: '+ Add copy' });
+    const addCopyBtn = h('button', { class: 'btn small', text: tStr('caelbit.entry.copies_add', null, '+ Add copy') });
     const renderCopies = () => {
       copyWrap.replaceChildren();
       copyInputs.forEach((inp, i) => {
-        const del = h('button', { class: 'btn small icon-btn', text: '✕', title: 'Remove this copy' });
+        const del = h('button', { class: 'btn small icon-btn', text: '✕', title: tStr('caelbit.ctx.remove_copy', null, 'Remove this copy'), 'aria-label': tStr('caelbit.ctx.remove_copy', null, 'Remove this copy') });
         del.addEventListener('click', () => { copyInputs.splice(i, 1); renderCopies(); schedulePreview(); });
         copyWrap.append(h('div', { class: 'copy' }, inp, del));
       });
       copyWrap.append(addCopyBtn);
     };
     const newCopy = v => {
-      const inp = h('input', { type: 'text', value: v, placeholder: 'e.g. 4E3099541A0 or [Game.exe+10]+8', spellcheck: 'false', class: 'mono' });
+      const inp = h('input', { type: 'text', dir: 'ltr', value: v, placeholder: 'e.g. 4E3099541A0 or [Game.exe+10]+8', spellcheck: 'false', class: 'mono' });
       inp.addEventListener('input', () => schedulePreview());
       return inp;
     };
     (src.copies || []).forEach(c => { copyInputs.push(newCopy(c)); });
     addCopyBtn.addEventListener('click', () => { const i = newCopy(''); copyInputs.push(i); renderCopies(); i.focus(); });
     renderCopies();
-    const copyBox = h('div', { class: 'field wide' }, h('span', { text: 'Linked copies (optional)' }), copyWrap,
-      h('div', { class: 'help', text: 'Other places where the game keeps the same value. Changing, freezing and hotkeys write to all of them at once; the value shown is read from the main address above.' }));
+    const copyBox = h('div', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.copies_label', null, 'Linked copies (optional)') }), copyWrap,
+      h('div', { class: 'help', text: tStr('caelbit.entry.copies_help', null, 'Other places where the game keeps the same value. Changing, freezing, and hotkeys write to all of them at once; the value shown is read from the main address above.') }));
 
-    const group = h('input', { type: 'text', value: src.group || '', list: 'grp-list', placeholder: 'optional', title: GROUP_PATH_HELP });
+    const optPlaceholder = tStr('caelbit.entry.group_placeholder', null, 'optional');
+    const group = h('input', { type: 'text', value: src.group || '', list: 'grp-list', placeholder: optPlaceholder, title: groupPathHelp() });
     const glist = h('datalist', { id: 'grp-list' }, groups.map(g => h('option', { value: g })));
     const hex = h('input', { type: 'checkbox', checked: !!src.hex });
-    const mult = h('input', { type: 'text', id: 'ed-multiplier', value: src.multiplier ?? '', placeholder: 'none', spellcheck: 'false' });
+    const mult = h('input', { type: 'text', dir: 'ltr', id: 'ed-multiplier', value: src.multiplier ?? '', placeholder: tStr('caelbit.entry.mult_placeholder', null, 'none'), spellcheck: 'false' });
     const multHelp = h('div', { class: 'help wide', id: 'ed-multiplier-help' });
-    const step = h('input', { type: 'text', value: src.step || '', placeholder: '1' });
-    const notes = h('textarea', { rows: 2, value: src.notes || '', placeholder: 'optional' });
+    const step = h('input', { type: 'text', dir: 'ltr', value: src.step || '', placeholder: '1' });
+    const notes = h('textarea', { rows: 2, value: src.notes || '', placeholder: optPlaceholder });
 
     const hkList = h('div', {});
     (src.hotkey || []).forEach(k => { hkList.append(hotkeyRow(k)); });
-    const addHk = h('button', { class: 'btn small', text: '+ Add hotkey' });
+    const addHk = h('button', { class: 'btn small', text: tStr('caelbit.entry.hotkey_add', null, '+ Add hotkey') });
     addHk.addEventListener('click', () => hkList.append(hotkeyRow({ action: 'toggle_freeze' })));
 
     // what freezing does to this entry (numbers only)
     let frzWay = freezeWay(src);
     const frzHelp = h('div', { class: 'help', id: 'ed-freeze-help' });
-    const frzSeg = h('div', { class: 'seg', id: 'ed-freeze' }, FREEZE_WAYS.map(([key, label]) => {
+    const frzList = freezeWays();
+    const frzSeg = h('div', { class: 'seg', id: 'ed-freeze' }, frzList.map(([key, label]) => {
       const b = h('button', { type: 'button', 'data-way': key, text: label });
       b.addEventListener('click', () => { frzWay = key; syncFreeze(); });
       return b;
     }));
     const syncFreeze = () => {
       for (const b of frzSeg.children) b.classList.toggle('on', b.dataset.way === frzWay);
-      frzHelp.textContent = FREEZE_WAYS.find(w => w[0] === frzWay)[2];
+      frzHelp.textContent = (frzList.find(w => w[0] === frzWay) || frzList[0])[2];
     };
     syncFreeze();
-    const frzBox = h('div', { class: 'field wide' }, h('span', { text: 'When frozen' }), h('div', {}, frzSeg), frzHelp);
+    const frzBox = h('div', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.when_frozen', null, 'When frozen') }), h('div', {}, frzSeg), frzHelp);
 
     // names for the entry's values (numbers only): rows of number and name, and the name of the
     // list when it is one of the table's, which other entries can use too
@@ -2319,12 +2470,14 @@
     const vnRows = []; // one for each row: { number, name, el }
     let vnTouched = false; // the rows were changed by hand since they were put there
     const renderNames = () => vnWrap.replaceChildren(...vnRows.map(r => r.el));
+    const numAria = tStr('caelbit.a11y.number', null, 'Number');
+    const nameAria = tStr('caelbit.a11y.name', null, 'Name');
     const newNameRow = (number, name) => {
       const r = {
-        number: h('input', { type: 'text', class: 'vn-num mono', value: number, placeholder: 'number', spellcheck: 'false', 'aria-label': 'Number' }),
-        name: h('input', { type: 'text', class: 'vn-name', value: name, placeholder: 'the name shown for it', spellcheck: 'false', 'aria-label': 'Name' }),
+        number: h('input', { type: 'text', dir: 'ltr', class: 'vn-num mono', value: number, placeholder: numAria, spellcheck: 'false', 'aria-label': numAria }),
+        name: h('input', { type: 'text', class: 'vn-name', value: name, placeholder: nameAria, spellcheck: 'false', 'aria-label': nameAria }),
       };
-      const del = h('button', { class: 'btn small icon-btn', type: 'button', text: '✕', title: 'Remove this name' });
+      const del = h('button', { class: 'btn small icon-btn', type: 'button', text: '✕', title: tStr('caelbit.ext.remove', null, 'Remove'), 'aria-label': tStr('caelbit.ext.remove', null, 'Remove') });
       r.el = h('div', { class: 'vn-row' }, r.number, h('span', { class: 'arrow', text: '=' }), r.name, del);
       for (const inp of [r.number, r.name]) inp.addEventListener('input', () => { vnTouched = true; });
       del.addEventListener('click', () => { vnRows.splice(vnRows.indexOf(r), 1); vnTouched = true; renderNames(); });
@@ -2337,9 +2490,9 @@
       renderNames();
     };
     setNameRows(srcList ? srcList.values : src.values);
-    const vnAdd = h('button', { class: 'btn small', id: 'ed-names-add', type: 'button', text: '+ Add a name' });
+    const vnAdd = h('button', { class: 'btn small', id: 'ed-names-add', type: 'button', text: tStr('caelbit.entry.names_add', null, '+ Add a name') });
     vnAdd.addEventListener('click', () => { const r = newNameRow('', ''); vnRows.push(r); renderNames(); r.number.focus(); });
-    const vnList = h('input', { type: 'text', id: 'ed-names-list', value: srcList ? srcList.name : '', list: 'vn-lists', placeholder: 'optional', spellcheck: 'false' });
+    const vnList = h('input', { type: 'text', id: 'ed-names-list', value: srcList ? srcList.name : '', list: 'vn-lists', placeholder: optPlaceholder, spellcheck: 'false' });
     const vnLists = h('datalist', { id: 'vn-lists' }, tableLists.map(l => h('option', { value: l.name })));
     const vnNote = h('div', { class: 'help', id: 'ed-names-note' });
     /** How many other entries take their names from the table's list called `name`. */
@@ -2347,9 +2500,11 @@
     const syncNames = () => {
       const name = vnList.value.trim();
       const others = name && listNamed(name) ? usedByOthers(name) : 0;
-      vnNote.textContent = !name ? 'Give the list a name to use it for other entries too. Without one, these names belong to this entry alone.'
-        : others ? `${plural(others, 'other entry uses', 'other entries use')} the list ${name}. A change to it here changes it there too.`
-          : `Other entries can use this list by the name ${name}.`;
+      vnNote.textContent = !name
+        ? tStr('caelbit.entry.names_list_note_none', null, 'Give the list a name to share it with other entries. Without one, these names belong to this entry alone.')
+        : others
+          ? tStr('caelbit.entry.names_list_note_shared', { count: fmtInt(others), name }, `Used by ${others} other entries as list ${name}. Changes here update all of them.`)
+          : tStr('caelbit.entry.names_list_note_new', { name }, `Other entries can use this list by the name ${name}.`);
     };
     vnList.addEventListener('input', () => {
       // the name of a list the table has: the rows show what that list holds, unless rows were
@@ -2360,11 +2515,11 @@
     });
     syncNames();
     const namesBox = h('div', { class: 'ed-names', id: 'ed-names' },
-      h('div', { class: 'sub', text: 'Names for its values (optional)' }),
-      h('div', { class: 'help', text: 'Give numbers a name, like 0 = Off and 1 = On. The table then shows the name where the number was, and offers the names when you change the value. Any other number can still be typed.' }),
+      h('div', { class: 'sub', text: tStr('caelbit.entry.names_heading', null, 'Names for its values (optional)') }),
+      h('div', { class: 'help', text: tStr('caelbit.entry.names_help', null, 'Give numbers a name, like 0 = Off and 1 = On. The table shows the name and offers them when you change the value. Any other number can still be typed.') }),
       vnWrap,
       h('div', {}, vnAdd),
-      h('label', { class: 'field' }, h('span', { text: 'Name of this list' }), vnList, vnLists),
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.names_list_label', null, 'Name of this list') }), vnList, vnLists),
       vnNote);
     /** The names in the rows, as a map from number to name. A row left empty doesn't count; a sentence is thrown for a row that can't be used. */
     const collectNames = () => {
@@ -2372,22 +2527,22 @@
       for (const r of vnRows) {
         const number = r.number.value.trim(), name = r.name.value.trim();
         if (!number && !name) continue;
-        if (!number || !name) throw new Error('A row needs both a number and its name.');
-        if (numberOf(number) == null) throw new Error(`"${number}" isn't a number.` + (number.includes(',') ? NO_COMMAS : ''));
-        if (Object.keys(out).some(k => numberOf(k) === numberOf(number))) throw new Error(`The number ${number} is there twice.`);
+        if (!number || !name) throw new Error(tStr('caelbit.entry.err_name_row_both', null, 'A row needs both a number and its name.'));
+        if (numberOf(number) == null) throw new Error(tStr('caelbit.entry.err_name_not_num', { number }, `"${number}" is not a number.`));
+        if (Object.keys(out).some(k => numberOf(k) === numberOf(number))) throw new Error(tStr('caelbit.entry.err_name_dup', { number }, `The number ${number} is listed twice.`));
         out[number] = name;
       }
       return out;
     };
     const sameNames = (a, b) => JSON.stringify(namePairs(a)) === JSON.stringify(namePairs(b));
 
-    const preview = h('div', { class: 'preview', text: S.attached ? 'Checking…' : 'Choose a program to see a live preview.' });
-    const hexLabel = h('label', { class: 'check' }, hex, 'Show as hex');
+    const preview = h('div', { class: 'preview', dir: 'ltr', text: S.attached ? tStr('caelbit.entry.preview_checking', null, 'Checking…') : tStr('caelbit.entry.preview_need_proc', null, 'Choose a program to see a live preview.') });
+    const hexLabel = h('label', { class: 'check' }, hex, tStr('caelbit.entry.show_hex', null, 'Show as hex'));
     const numOnly = [hexLabel,
-      h('label', { class: 'field' }, h('span', { text: 'Step for increase/decrease' }), step),
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_step', null, 'Step for increase/decrease') }), step),
       frzBox,
       namesBox,
-      h('label', { class: 'field' }, h('span', { text: 'Multiplier (optional)' }), mult),
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_multiplier', null, 'Multiplier (optional)') }), mult),
       multHelp];
     /** What the multiplier typed so far means for the rest: no hex, and numbers that are the game's. */
     const syncMult = () => {
@@ -2395,9 +2550,11 @@
       try { has = multiplierOf(mult.value) != null; } catch { /* said when the entry is saved, and in the preview */ }
       if (has) hex.checked = false;
       hex.disabled = has;
-      hexLabel.title = has ? "An entry with a multiplier can't be shown as hex" : 'Values you type for this entry are then read as hex too';
-      multHelp.textContent = 'For a game that keeps 500 as 50000000: with 100000 here, the table shows and takes 500.'
-        + (has ? " The step, the hotkeys and the names for its values are the game's numbers then too. Ones you typed before aren't converted." : '');
+      hexLabel.title = has
+        ? tStr('caelbit.entry.show_hex_no_mult', null, 'An entry with a multiplier cannot be shown as hex')
+        : tStr('caelbit.entry.show_hex_title', null, 'Values you type for this entry are also read as hex');
+      multHelp.textContent = tStr('caelbit.entry.mult_help', null, 'For a game that keeps 500 as 50000000: with 100000 here, the table shows and takes 500.')
+        + (has ? ' ' + tStr('caelbit.entry.mult_help_has', null, "The step, hotkeys, and value names use the game's numbers as well. Existing entries are not converted.") : '');
     };
 
     const syncType = () => {
@@ -2447,32 +2604,43 @@
         if (pAdd.value.trim()) pat.add = pAdd.value.trim();
         e.pattern = pat;
       }
-      for (const o of e.offsets) if (parseHex(o.replace(/^-/, '')) == null) throw new Error(`Offset "${o}" isn't a hex number.`);
-      if (e.pattern && pAdd.value.trim() && parseHex(pAdd.value.replace(/^-/, '')) == null) throw new Error('"Then add" must be a hex number.');
+      for (const o of e.offsets) if (parseHex(o.replace(/^-/, '')) == null) throw new Error(tStr('caelbit.entry.err_bad_offset', { offset: o }, `Offset "${o}" is not a hex number.`));
+      if (e.pattern && pAdd.value.trim() && parseHex(pAdd.value.replace(/^-/, '')) == null) throw new Error(tStr('caelbit.entry.err_bad_add', null, '"Then add" must be a hex number.'));
       return e;
     }
 
     let pvTimer = null, pvAlive = true;
     async function runPreview() {
       if (!pvAlive) return;
-      if (!S.attached) { preview.textContent = 'Choose a program to see a live preview.'; return; }
+      if (!S.attached) { preview.textContent = tStr('caelbit.entry.preview_need_proc', null, 'Choose a program to see a live preview.'); return; }
       let e;
       try { e = collect(); } catch (err) { preview.replaceChildren(h('span', { class: 'bad', text: errText(err) })); return; }
       if ((mode === 'address' && !e.address) || (mode === 'pattern' && !e.pattern.bytes)) {
-        preview.textContent = mode === 'address' ? 'Type an address to see where it points.' : 'Type a byte pattern to search for.';
+        preview.textContent = mode === 'address'
+          ? tStr('caelbit.entry.preview_need_addr', null, 'Type an address to see where it points.')
+          : tStr('caelbit.entry.preview_need_pat', null, 'Type a byte pattern to search for.');
         return;
       }
       try {
         const out = await invoke('entry_preview', { entry: e });
         if (!pvAlive) return;
         preview.replaceChildren();
-        if (out.addr != null) preview.append('Points to ', h('span', { class: 'ok', text: hexA(out.addr) }), out.place && !out.place.startsWith('0x') ? `  (${out.place})` : '');
-        if (out.value != null) preview.append('   ·   value: ', h('span', { class: 'ok', text: out.value }), out.in_memory != null ? `  (${out.in_memory} in memory)` : '');
+        if (out.addr != null) {
+          preview.append(tStr('caelbit.entry.preview_points_to', { addr: hexA(out.addr) }, `Points to ${hexA(out.addr)}`), out.place && !out.place.startsWith('0x') ? `  (${out.place})` : '');
+        }
+        if (out.value != null) {
+          preview.append('   ·   ', tStr('caelbit.entry.preview_value', { value: out.value }, `value: ${out.value}`), out.in_memory != null ? `  ${tStr('caelbit.entry.preview_in_memory', { value: out.in_memory }, `(${out.in_memory} in memory)`)}` : '');
+        }
         if (out.error) preview.append(out.addr != null ? '   ·   ' : '', h('span', { class: 'bad', text: out.error }));
         const cps = out.copies || [];
         if (cps.length) {
           const bad = cps.filter(c => !c.same);
-          preview.append(h('br'), 'Copies: ', bad.length ? h('span', { class: 'bad', text: `${bad.length} of ${cps.length} differ` }) : h('span', { class: 'ok', text: cps.length === 1 ? 'the copy matches' : `all ${cps.length} match` }));
+          preview.append(h('br'), tStr('caelbit.entry.preview_copies', null, 'Copies:'), ' ',
+            bad.length
+              ? h('span', { class: 'bad', text: tStr('caelbit.entry.preview_copies_differ', { differ: fmtInt(bad.length), total: fmtInt(cps.length) }, `${bad.length} of ${cps.length} differ`) })
+              : h('span', { class: 'ok', text: cps.length === 1
+                ? tStr('caelbit.entry.preview_copy_match', null, 'the copy matches')
+                : tStr('caelbit.entry.preview_copies_match_all', { total: fmtInt(cps.length) }, `all ${cps.length} match`) }));
           for (const c of bad.filter(x => x.error)) preview.append(h('br'), h('span', { class: 'bad', text: `${c.expr}: ${c.error}` }));
         }
       } catch (err) { preview.replaceChildren(h('span', { class: 'bad', text: errText(err) })); }
@@ -2486,42 +2654,42 @@
 
     const body = [
       h('div', { class: 'ed-grid' },
-        h('label', { class: 'field wide' }, h('span', { text: 'Name' }), name),
-        h('label', { class: 'field' }, h('span', { text: 'Value type' }), vtype),
+        h('label', { class: 'field wide' }, h('span', { text: tStr('caelbit.entry.field_name', null, 'Name') }), name),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_vtype', null, 'Value type') }), vtype),
         lengthField,
         numOnly[4],
         numOnly[5],
         numOnly[0]),
-      h('div', { class: 'sub', text: 'Where is it?' }),
+      h('div', { class: 'sub', text: tStr('caelbit.entry.where_heading', null, 'Where is it?') }),
       seg,
       h('div', { class: 'ed-grid' }, addrBox, patBox, offBox, copyBox),
       preview,
       h('div', { class: 'ed-grid' },
-        h('label', { class: 'field' }, h('span', { text: 'Group' }), group, glist),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_group', null, 'Group') }), group, glist),
         numOnly[1],
         numOnly[2]),
       numOnly[3],
-      h('div', { class: 'sub', text: 'Hotkeys (work while the game is in front)' }),
+      h('div', { class: 'sub', text: tStr('caelbit.entry.hotkeys_heading', null, 'Hotkeys (work while the game is in front)') }),
       hkList,
       h('div', {}, addHk),
-      h('label', { class: 'field' }, h('span', { text: 'Notes' }), notes),
+      h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_notes', null, 'Notes') }), notes),
     ];
     syncType();
     syncMult();
     syncMode();
     openModal({
-      title: existing ? 'Edit entry' : 'Add an entry',
+      title: existing ? tStr('caelbit.entry.edit_title', null, 'Edit entry') : tStr('caelbit.entry.add_title', null, 'Add an entry'),
       wide: true,
       body,
       onClose: () => { pvAlive = false; clearInterval(pvInterval); clearTimeout(pvTimer); },
       buttons: [
-        { label: 'Cancel' },
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
         {
-          label: existing ? 'Save changes' : 'Add to table', kind: 'primary', onClick: async () => {
+          label: existing ? tStr('caelbit.entry.save_changes', null, 'Save changes') : tStr('caelbit.entry.add_to_table', null, 'Add to table'), kind: 'primary', onClick: async () => {
             let e;
             try { e = collect(); } catch (err) { toast(errText(err)); return true; }
-            if (mode === 'address' && !e.address) { toast('Type an address.'); address.focus(); return true; }
-            if (mode === 'pattern' && !e.pattern.bytes) { toast('Type the bytes to search for.'); pBytes.focus(); return true; }
+            if (mode === 'address' && !e.address) { toast(tStr('caelbit.entry.err_need_addr', null, 'Type an address.')); address.focus(); return true; }
+            if (mode === 'pattern' && !e.pattern.bytes) { toast(tStr('caelbit.entry.err_need_pat', null, 'Type the bytes to search for.')); pBytes.focus(); return true; }
             // Names for its values: with a list name they go to the table under that name and
             // the entry only names the list; without one they are the entry's own.
             if (isNumeric(e.type)) {
@@ -2556,7 +2724,12 @@
   // ------------------------------------------------------------------ table file actions
   async function guardDirty() {
     if (!S.dirty) return true;
-    return confirmBox('Unsaved changes', 'Your table has unsaved changes. Continue without saving them?', 'Continue without saving', true);
+    return confirmBox(
+      tStr('caelbit.dialog.unsaved_title', null, 'Unsaved changes'),
+      tStr('caelbit.dialog.unsaved_msg', null, 'Your table has unsaved changes. Continue without saving them?'),
+      tStr('caelbit.dialog.unsaved_continue', null, 'Continue without saving'),
+      true,
+    );
   }
 
   async function tableNew() {
@@ -2570,8 +2743,13 @@
       await loadTable(true);
       await loadExts();
       pollStatus();
-      announce('Started a new table.');
-    } catch (e) { showErrorDialog("Couldn't start a new table", "CaelBit couldn't reset the current table.", errText(e)); }
+    } catch (e) {
+      showErrorDialog(
+        tStr('caelbit.dialog.new_table_err_title', null, "Couldn't start a new table"),
+        tStr('caelbit.dialog.new_table_err_msg', null, "CaelBit couldn't reset the current table."),
+        errText(e),
+      );
+    }
   }
 
   async function afterTableOpened(t) {
@@ -2582,26 +2760,21 @@
     await loadExts();
     pollStatus();
     const safeName = neutralizeBidi(t.name);
-    toast(`Opened "${safeName}"${t.version ? `, version ${t.version}` : ''} (${t.entries.length} entries)`, 'ok');
-    announce(`Opened table ${safeName}`);
+    const entriesLabel = tCount('caelbit.count.entries', t.entries.length);
+    const msg = t.version
+      ? tStr('caelbit.dialog.opened_version_toast', { name: safeName, version: fmtInt(t.version), entries: entriesLabel }, `Opened "${safeName}", version ${t.version} (${entriesLabel})`)
+      : tStr('caelbit.dialog.opened_toast', { name: safeName, entries: entriesLabel }, `Opened "${safeName}" (${entriesLabel})`);
+    toast(msg, 'ok');
+    announce(msg);
     await extensionsAfterOpen(t);
   }
 
-  // ---- the extensions a table comes with, at the moment the table is opened. The back end
-  // remembers, for each table, what was last chosen for each of its extensions. It has done what
-  // Settings says and reports it in its answer to the open (t.extensions_on_open): it turned on
-  // the ones to turn on, or, when there is an extension nothing was chosen for yet (or whose
-  // script has changed), it turned nothing on and left it to the window to ask about those
-  // (ext.ask). That answer comes once per open, so the question can't be asked twice. The Table
-  // tab stays in front throughout.
-  const EXT_ON_OPEN = [
+  const EXT_ON_OPEN_DEFS = [
     ['ask', 'Ask whether to turn them on (normal)'],
     ['on', 'Turn them on'],
     ['off', 'Leave them off'],
   ];
-  const EXT_ABOUT = "An extension is a small script that adds buttons, switches and hotkeys for one game. It can read and change the memory of the program you attach to. It can't open your files, use the internet or start programs. A bad script can still crash a game or ruin a save, so only turn on extensions from people you trust.";
-
-  const EXT_LOOK = 'This table comes with extensions. Look at the Extensions tab to turn them on.';
+  const extOnOpenChoices = () => EXT_ON_OPEN_DEFS.map(([k, fb]) => [k, tStr(`caelbit.prefs.ext_on_open_${k}`, null, fb)]);
 
   async function extensionsAfterOpen(t) {
     const ext = t.extensions_on_open;
@@ -2615,13 +2788,13 @@
         const done = await invoke('ext_answer', { on: answer ? answer.on : null, always: !!(answer && answer.always) });
         await loadExts();
         extensionsTurnedOn(done);
-        if (answer && answer.always) toast('From now on, extensions are turned on when you open a table. Preferences (Ctrl+,) can change that.', 'info', 7000);
-        if (!answer && !(done.turned_on || []).length) toast(EXT_LOOK, 'info', 7000);
+        if (answer && answer.always) toast(tStr('caelbit.ext.ask_always_toast', null, 'From now on, extensions are turned on when you open a table. Preferences (Ctrl+,) can change that.'), 'info', 7000);
+        if (!answer && !(done.turned_on || []).length) toast(tStr('caelbit.ext.look_toast', null, 'This table comes with extensions. Open the Extensions tab to turn them on.'), 'info', 7000);
       } catch (e) { fail(e); }
       return;
     }
     if (ext.turned_on.length || ext.failed.length) extensionsTurnedOn(ext);
-    else if (ext.choice === 'off') toast(EXT_LOOK, 'info', 7000);
+    else if (ext.choice === 'off') toast(tStr('caelbit.ext.look_toast', null, 'This table comes with extensions. Open the Extensions tab to turn them on.'), 'info', 7000);
     // (otherwise every one of them was turned off for this table before, and stays off)
   }
 
@@ -2630,21 +2803,14 @@
     // turning these on was agreed to (here, before, or in Settings): the Extensions tab needn't ask again
     for (const x of S.exts) if (x.enabled) S.consented.add(x.path);
     const on = done.turned_on || [];
-    if (on.length === 1) toast(`Turned on "${on[0]}".`, 'ok', 5000);
-    else if (on.length) toast(`Turned on ${on.length} extensions: ${on.join(', ')}.`, 'ok', 5000);
-    for (const f of done.failed || []) toast(`Couldn't turn on "${f.name}": ${f.error}`, 'error', 9000);
+    if (on.length === 1) toast(tStr('caelbit.ext.turned_on_one', { name: neutralizeBidi(on[0]) }, `Turned on "${on[0]}".`), 'ok', 5000);
+    else if (on.length) toast(tStr('caelbit.ext.turned_on_many', { count: fmtInt(on.length), list: on.map(neutralizeBidi).join(', ') }, `Turned on ${on.length} extensions: ${on.join(', ')}.`), 'ok', 5000);
+    for (const f of done.failed || []) toast(tStr('caelbit.ext.turned_on_fail', { name: neutralizeBidi(f.name), error: neutralizeBidi(f.error) }, `Couldn't turn on "${f.name}": ${f.error}`), 'error', 9000);
   }
 
   /** How a table is called in a sentence: its name, and its version when it has one. */
-  const tableCalled = t => `"${t.name}"` + (t.version ? ` (version ${t.version})` : '');
+  const tableCalled = t => `"${neutralizeBidi(t.name)}"` + (t.version ? ` (v${fmtInt(t.version)})` : '');
 
-  /**
-   * The one question for a table that comes with extensions nothing was chosen for yet. It lists
-   * those, each with a tick box (ticked to begin with; one the table needs can't be unticked),
-   * and says that the others stay as they were. Gives `{ on, always }` for "Turn on" (`on`: the
-   * places of the ticked ones; `always`: the tick box was ticked, so the setting changes) and
-   * null for "Not now".
-   */
   function askAboutExtensions(t, ext) {
     return new Promise(resolve => {
       const all = ext.extensions;
@@ -2654,43 +2820,56 @@
       const always = h('input', { type: 'checkbox', id: 'ext-always' });
       const rows = asked.map(x => {
         const box = h('input', { type: 'checkbox', class: 'ext-ask-box', checked: true, disabled: x.needed, 'data-index': x.index });
-        const notes = [x.about, x.needed ? 'The table needs this one.' : null, x.was === 'changed' ? 'Its script has changed since you turned it on.' : null].filter(Boolean).join(' ');
-        // An extension that has a readme offers it here, to read before turning the extension on.
-        // (The button is inside the row's label. A click on a button in a label is the button's
-        // own and doesn't reach the label's tick box, so reading a readme ticks nothing.)
-        const readme = x.readme ? h('button', { class: 'btn small ext-ask-readme', type: 'button', text: 'Readme', title: 'How this extension is used: its readme' }) : null;
+        const notes = [
+          x.about,
+          x.needed ? tStr('caelbit.ext.needed_note', null, 'The table needs this one.') : null,
+          x.was === 'changed' ? tStr('caelbit.ext.ask_changed', null, 'Its script has changed since you turned it on.') : null,
+        ].filter(Boolean).join(' ');
+        const readme = x.readme ? h('button', {
+          class: 'btn small ext-ask-readme',
+          type: 'button',
+          text: tStr('caelbit.ext.readme', null, 'Readme'),
+          title: tStr('caelbit.ext.readme_title', null, 'How this extension is used: its readme'),
+        }) : null;
         if (readme) readme.addEventListener('click', () => openReadme(x.index));
-        // (pointing at a row says where its script is)
         return h('label', { class: 'check top ext-ask-row' + (x.needed ? ' needed' : ''), title: x.path }, box, h('span', { class: 'ext-ask-text' },
           h('b', { text: x.name, title: x.path }),
           h('span', { class: 'ext-ask-more' },
-            // a table that says nothing about its extensions shows where each one is, as before
-            notes ? h('span', { class: 'about', text: notes, title: x.path }) : h('span', { class: 'path', text: x.path, title: x.path }),
+            notes ? h('span', { class: 'about', text: notes, title: x.path }) : h('span', { class: 'path', dir: 'ltr', text: x.path, title: x.path }),
             readme)));
       });
+      const tableLabel = tableCalled(t);
       const intro = !kept.length
-        ? (all.length === 1 ? `${tableCalled(t)} comes with an extension:` : `${tableCalled(t)} comes with ${all.length} extensions:`)
-        : `${tableCalled(t)} comes with ${all.length} extensions. ${one ? 'One of them is new, or has changed' : `${asked.length} of them are new, or have changed`}:`;
+        ? (all.length === 1
+          ? tStr('caelbit.ext.ask_intro_one', { table: tableLabel }, `${tableLabel} comes with an extension:`)
+          : tStr('caelbit.ext.ask_intro_many', { table: tableLabel, count: fmtInt(all.length) }, `${tableLabel} comes with ${all.length} extensions:`))
+        : one
+          ? tStr('caelbit.ext.ask_intro_new_one', { table: tableLabel, count: fmtInt(all.length) }, `${tableLabel} comes with ${all.length} extensions. One of them is new or has changed:`)
+          : tStr('caelbit.ext.ask_intro_new_many', { table: tableLabel, total: fmtInt(all.length), asked: fmtInt(asked.length) }, `${tableLabel} comes with ${all.length} extensions. ${asked.length} of them are new or have changed:`);
       const keptLine = kept.length
-        ? h('p', { class: 'muted small ext-ask-kept', text: `The other${kept.length === 1 ? ' one stays' : 's stay'} as you left ${kept.length === 1 ? 'it' : 'them'}: ` + kept.map(x => `${x.name} is ${x.was}`).join(', ') + '.' })
+        ? h('p', {
+          class: 'muted small ext-ask-kept',
+          text: tStr('caelbit.ext.ask_kept', { list: kept.map(x => `${x.name} (${x.was === 'on' ? tStr('caelbit.ext.status_on', null, 'On') : tStr('caelbit.ext.status_off', null, 'Off')})`).join(', ') }, `The others stay as you left them: ${kept.map(x => `${x.name} is ${x.was}`).join(', ')}.`),
+        })
         : null;
       let answer = null;
       openModal({
-        title: one ? "Turn on this table's extension?" : "Turn on this table's extensions?",
+        title: one
+          ? tStr('caelbit.ext.ask_title_one', null, "Turn on this table's extension?")
+          : tStr('caelbit.ext.ask_title_many', null, "Turn on this table's extensions?"),
         body: [
           h('p', { text: intro }),
           h('div', { class: 'ext-ask-list' }, rows),
           keptLine,
-          h('div', { class: 'warnbox', text: EXT_ABOUT }),
+          h('div', { class: 'warnbox', text: tStr('caelbit.ext.ask_warn', null, "An extension is a small script that adds buttons, switches, and hotkeys for one game. It can read and change the memory of the program you attach to, and cannot open your files, use the internet, or start programs. Only turn on extensions from people you trust.") }),
           h('label', { class: 'check top' }, always, h('span', {},
-            'Always turn extensions on when I open a table',
-            h('span', { class: 'muted small block', text: 'CaelBit then stops asking. You can change this in File → Preferences (Ctrl+,).' }))),
+            tStr('caelbit.ext.ask_always', null, 'Always turn extensions on when I open a table'),
+            h('span', { class: 'muted small block', text: tStr('caelbit.ext.ask_always_hint', null, 'CaelBit stops asking. You can change this in File → Preferences (Ctrl+,).') }))),
         ],
         buttons: [
-          // (a table that has a readme offers it here too; reading it leaves the question open)
-          ext.table_readme ? { label: 'Table readme', left: true, onClick: () => { openReadme(null); return true; } } : null,
-          { label: 'Not now' },
-          { label: 'Turn on', kind: 'primary', onClick: () => { answer = { on: rows.map(r => $('.ext-ask-box', r)).filter(b => b.checked).map(b => Number(b.dataset.index)), always: always.checked }; } },
+          ext.table_readme ? { label: tStr('caelbit.ext.ask_table_readme', null, 'Table readme'), left: true, onClick: () => { openReadme(null); return true; } } : null,
+          { label: tStr('caelbit.ext.ask_not_now', null, 'Not now') },
+          { label: tStr('caelbit.ext.ask_turn_on', null, 'Turn on'), kind: 'primary', onClick: () => { answer = { on: rows.map(r => $('.ext-ask-box', r)).filter(b => b.checked).map(b => Number(b.dataset.index)), always: always.checked }; } },
         ],
         onClose: () => resolve(answer),
       });
@@ -2705,39 +2884,44 @@
       if (!t) return;
       await afterTableOpened(t);
       await offerAttach();
-    } catch (e) { showErrorDialog("Couldn't open table", "The selected table file couldn't be opened.", errText(e)); }
+    } catch (e) {
+      showErrorDialog(
+        tStr('caelbit.dialog.open_table_err_title', null, "Couldn't open table"),
+        tStr('caelbit.dialog.open_table_err_msg', null, "The selected table file couldn't be opened."),
+        errText(e),
+      );
+    }
   }
 
-  /**
-   * Save as…: which kind of file first, in a small menu under the button. (The kind has to be
-   * known before the dialog opens, because the name CaelBit suggests depends on it, and the
-   * dialog can't change the name it suggests when another kind is chosen in it.)
-   */
   function saveAsMenu() {
     const anchor = $('#btn-menu-file');
     const r = anchor ? anchor.getBoundingClientRect() : { left: 12, bottom: 38 };
     openMenu(r.left, r.bottom + 2, [
-      { label: 'Table file (.toml)…', title: 'The table as a text file. Its extensions are files next to it.', action: () => tableSave(true, 'table') },
-      { label: 'One file, with its extensions (.zip)…', title: 'The table, its extensions and its readmes in one zip file, to hand to someone else.', action: () => tableSave(true, 'one_file') },
-    ], 'Save As');
+      { label: tStr('caelbit.menu.save_as_toml', null, 'Save As Table (.toml)…'), title: tStr('caelbit.menu.save_as_toml_desc', null, 'The table as a TOML text file. Its extensions remain separate files next to it.'), action: () => tableSave(true, 'table') },
+      { label: tStr('caelbit.menu.save_as_zip', null, 'Save As One-File Package (.zip)…'), title: tStr('caelbit.menu.save_as_zip_desc', null, 'The table, its extensions, and its readmes bundled in one ZIP file.'), action: () => tableSave(true, 'one_file') },
+    ], tStr('caelbit.menu.save_as_title', null, 'Save As'));
   }
 
-  /** Save the table. `kind` ('table' or 'one_file'): for Save as, the kind of file chosen in its menu. */
   async function tableSave(saveAs, kind = null) {
     if (saveAs && !kind) { saveAsMenu(); return null; }
     try {
       const path = await invoke('table_save', { save_as: saveAs, kind });
       if (path) {
         const safePath = neutralizeBidi(path);
-        toast('Saved to ' + safePath, 'ok');
-        announce('Table saved.');
+        const msg = tStr('caelbit.dialog.saved_to', { path: safePath }, `Saved to ${safePath}`);
+        toast(msg, 'ok');
+        announce(msg);
         pollStatus();
         loadTable();
         loadExts();
       }
       return path;
     } catch (e) {
-      showErrorDialog("Couldn't save table", "Your table wasn't saved to disk.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.dialog.save_table_err_title', null, "Couldn't save table"),
+        tStr('caelbit.dialog.save_table_err_msg', null, "Your table wasn't saved to disk."),
+        errText(e),
+      );
       return null;
     }
   }
@@ -2748,17 +2932,32 @@
     await loadTable(false, true); // the groups it brought in start folded, like an opened table's
     pollStatus();
     const r = out.report;
-    const items = [h('li', { text: `Imported ${r.imported} entr${r.imported === 1 ? 'y' : 'ies'}` + (r.groups ? ` in ${r.groups} group${r.groups === 1 ? '' : 's'}` : '') + '.' })];
-    if (r.skipped_scripts) items.push(h('li', { text: `Skipped ${r.skipped_scripts} script${r.skipped_scripts === 1 ? '' : 's'} (Cheat Engine "Auto Assembler" code isn't supported).` }));
-    if (r.skipped_other) items.push(h('li', { text: `Skipped ${r.skipped_other} other entr${r.skipped_other === 1 ? 'y' : 'ies'} that couldn't be converted.` }));
-    if (r.has_lua) items.push(h('li', { text: "This table has Lua code. CaelBit doesn't run Lua; extensions use Rhai instead." }));
+    const items = [h('li', {
+      text: tStr('caelbit.dialog.ct_imported_summary', { entries: tCount('caelbit.count.entries', r.imported), groups: tCount('caelbit.count.groups', r.groups || 0) }, `Imported ${tCount('caelbit.count.entries', r.imported)} in ${tCount('caelbit.count.groups', r.groups || 0)}.`),
+    })];
+    if (r.skipped_scripts) {
+      items.push(h('li', {
+        text: tStr('caelbit.dialog.ct_skipped_scripts', { scripts: tCount('caelbit.count.scripts', r.skipped_scripts) }, `Skipped ${tCount('caelbit.count.scripts', r.skipped_scripts)} (Cheat Engine "Auto Assembler" code is not supported).`),
+      }));
+    }
+    if (r.skipped_other) {
+      items.push(h('li', {
+        text: tStr('caelbit.dialog.ct_skipped_other', { entries: tCount('caelbit.count.entries', r.skipped_other) }, `Skipped ${tCount('caelbit.count.entries', r.skipped_other)} that could not be converted.`),
+      }));
+    }
+    if (r.has_lua) {
+      items.push(h('li', { text: tStr('caelbit.dialog.ct_has_lua', null, 'This table has Lua code. CaelBit does not run Lua; extensions use Rhai instead.') }));
+    }
     for (const n of r.notes || []) items.push(h('li', { class: 'muted', text: n }));
     openModal({
-      title: 'Cheat Engine table imported',
+      title: tStr('caelbit.dialog.ct_imported_title', null, 'Cheat Engine table imported'),
       level: 'info',
-      body: [h('p', { class: 'muted small', text: neutralizeBidi(out.file) }), h('ul', { class: 'report' }, items),
-        h('p', { class: 'help', text: 'Entries that point into the game usually need the game running and attached to show values. Save the table to keep it in CaelBit\'s format.' })],
-      buttons: [{ label: 'Close', kind: 'primary' }],
+      body: [
+        h('p', { class: 'muted small', dir: 'ltr', text: neutralizeBidi(out.file) }),
+        h('ul', { class: 'report' }, items),
+        h('p', { class: 'help', text: tStr('caelbit.dialog.ct_help', null, "Entries that point into the game usually need the game running and attached to show values. Save the table to keep it in CaelBit's TOML format.") }),
+      ],
+      buttons: [{ label: tStr('common.dialog.close', null, 'Close'), kind: 'primary' }],
     });
   }
 
@@ -2768,37 +2967,44 @@
       if (!out) return;
       await afterCtImported(out);
     } catch (e) {
-      showErrorDialog("Couldn't import Cheat Engine table", "The selected .CT file couldn't be imported.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.dialog.ct_err_title', null, "Couldn't import Cheat Engine table"),
+        tStr('caelbit.dialog.ct_err_msg', null, "The selected .CT file couldn't be imported."),
+        errText(e),
+      );
     }
   }
 
   function openTableInfo() {
     const t = S.table || {};
     const name = h('input', { type: 'text', value: t.name || '' });
-    const proc = h('input', { type: 'text', value: t.process || '', placeholder: 'e.g. Game.exe', spellcheck: 'false' });
-    const notes = h('textarea', { rows: 4, value: t.notes || '', placeholder: 'optional' });
-    const version = h('input', { type: 'text', id: 'table-info-version', value: t.version ? String(t.version) : '', placeholder: 'none', spellcheck: 'false', inputmode: 'numeric' });
+    const proc = h('input', { type: 'text', dir: 'ltr', value: t.process || '', placeholder: 'e.g. Game.exe', spellcheck: 'false' });
+    const notes = h('textarea', { rows: 4, value: t.notes || '', placeholder: tStr('caelbit.entry.group_placeholder', null, 'optional') });
+    const version = h('input', { type: 'text', dir: 'ltr', id: 'table-info-version', value: t.version ? String(t.version) : '', placeholder: tStr('caelbit.entry.mult_placeholder', null, 'none'), spellcheck: 'false', inputmode: 'numeric' });
     openModal({
-      title: 'Table details',
+      title: tStr('caelbit.dialog.table_info_title', null, 'Table details'),
       body: [
-        h('label', { class: 'field' }, h('span', { text: 'Name' }), name),
-        h('label', { class: 'field' }, h('span', { text: 'Program file this table is for (optional)' }), proc),
-        h('label', { class: 'field table-info-version' }, h('span', { text: 'Version (optional)' }), version),
-        h('p', { class: 'help', text: 'A whole number from 1 up. Raise it when you hand out a changed table, so people can tell which copy is the newer one. CaelBit shows it after the name and never changes it.' }),
-        h('label', { class: 'field' }, h('span', { text: 'Notes' }), notes),
-        t.path ? h('p', { class: 'help', text: 'File: ' + neutralizeBidi(t.path) }) : h('p', { class: 'help', text: 'Not saved yet.' }),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.dialog.table_info_name', null, 'Name') }), name),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.dialog.table_info_process', null, 'Program file this table is for (optional)') }), proc),
+        h('label', { class: 'field table-info-version' }, h('span', { text: tStr('caelbit.dialog.table_info_version', null, 'Version (optional)') }), version),
+        h('p', { class: 'help', text: tStr('caelbit.dialog.table_info_version_help', null, 'A whole number from 1 up. Raise it when you share an updated table so people can tell which copy is newer.') }),
+        h('label', { class: 'field' }, h('span', { text: tStr('caelbit.dialog.table_info_notes', null, 'Notes') }), notes),
+        t.path
+          ? h('p', { class: 'help', dir: 'ltr', text: tStr('caelbit.dialog.table_info_file', { path: neutralizeBidi(t.path) }, `File: ${neutralizeBidi(t.path)}`) })
+          : h('p', { class: 'help', text: tStr('caelbit.dialog.table_info_unsaved', null, 'Not saved yet.') }),
       ],
       buttons: [
-        { label: 'Cancel' },
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
         {
-          label: 'Save', kind: 'primary', onClick: async () => {
+          label: tStr('common.dialog.save', null, 'Save'), kind: 'primary', onClick: async () => {
             const v = version.value.trim();
             if (v && !(/^[0-9]+$/.test(v) && Number(v) >= 1 && Number(v) <= 4294967295)) {
-              toast(`"${v}" can't be a table's version. A version is a whole number from 1 up; leave the box empty for none.`, 'error', 7000);
+              toast(tStr('caelbit.dialog.table_info_version_err', { version: v }, `"${v}" cannot be a table version. Use a whole number from 1 up, or leave empty.`), 'error', 7000);
               version.focus();
               return true; // the dialog stays open
             }
-            await invoke('table_set_info', { name: name.value.trim() || 'Untitled table', process: proc.value.trim() || null, notes: notes.value.trim() || null, version: v ? Number(v) : null });
+            const untitled = tStr('caelbit.table.untitled', null, 'Untitled table');
+            await invoke('table_set_info', { name: name.value.trim() || untitled, process: proc.value.trim() || null, notes: notes.value.trim() || null, version: v ? Number(v) : null });
             await loadTable();
             pollStatus();
           },
@@ -2812,11 +3018,15 @@
     try {
       const path = await invoke('pointer_save');
       if (!path) return null;
-      toast(`Saved the pointer chains to ${neutralizeBidi(path)}`, 'ok', 6000);
+      toast(tStr('caelbit.pointer.saved_toast', { path: neutralizeBidi(path) }, `Saved the pointer chains to ${neutralizeBidi(path)}`), 'ok', 6000);
       pollStatus();
       return path;
     } catch (e) {
-      showErrorDialog("Couldn't save pointer results", "The pointer scan results weren't saved.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.pointer.save_err_title', null, "Couldn't save pointer results"),
+        tStr('caelbit.pointer.save_err_msg', null, "The pointer scan results weren't saved."),
+        errText(e),
+      );
       return null;
     }
   }
@@ -2824,7 +3034,13 @@
   /** Before something replaces the pointer chains: ask if they aren't saved. */
   async function guardPointers(what) {
     if (!S.ptrDirty || !S.ptr.total) return true;
-    return confirmBox('Replace the pointer chains?', `The ${plural(S.ptr.total, 'pointer chain', 'pointer chains')} you have now aren't saved to a file. ${what} replaces them.`, 'Replace them', true);
+    const chains = tCount('caelbit.count.chains', S.ptr.total);
+    return confirmBox(
+      tStr('caelbit.pointer.replace_title', null, 'Replace the pointer chains?'),
+      tStr('caelbit.pointer.replace_msg', { chains, action: what }, `Your current ${chains} are not saved to a file. ${what} replaces them.`),
+      tStr('caelbit.pointer.replace_btn', null, 'Replace them'),
+      true,
+    );
   }
 
   function afterPointersOpened(out) {
@@ -2837,28 +3053,32 @@
     if (out.value_type) $('#ptr-vtype').value = out.value_type;
     switchTab('pointer');
     pollStatus();
-    toast(`Opened ${plural(out.total, 'pointer chain', 'pointer chains')}.` + (S.attached ? '' : ' Choose the game to see where they point now.'), 'ok', 6000);
+    toast(tStr('caelbit.pointer.opened_toast', { chains: tCount('caelbit.count.chains', out.total) }, `Opened ${tCount('caelbit.count.chains', out.total)}.`), 'ok', 6000);
   }
 
   async function openPointers() {
     const tok = S.stateToken;
-    if (!(await guardPointers('Opening saved results')) || S.stateToken !== tok) return;
+    if (!(await guardPointers(tStr('caelbit.pointer.open', null, 'Open results…'))) || S.stateToken !== tok) return;
     try {
       const out = await invoke('pointer_open');
       if (!out) return;
       afterPointersOpened(out);
     } catch (e) {
-      showErrorDialog("Couldn't open pointer results", "The selected pointer results file couldn't be opened.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.pointer.open_err_title', null, "Couldn't open pointer results"),
+        tStr('caelbit.pointer.open_err_msg', null, "The selected pointer results file couldn't be opened."),
+        errText(e),
+      );
     }
   }
 
   async function startPointerScan() {
-    if (!S.attached) { toast('Choose a program first.'); return; }
-    if (!(await guardPointers('A new pointer scan'))) return;
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
+    if (!(await guardPointers(tStr('caelbit.pointer.start', null, 'Start pointer scan')))) return;
     const target = parseHex($('#ptr-target').value);
-    if (target == null) { toast('Type the address to find, in hex (copy it from the scan results).'); $('#ptr-target').focus(); return; }
+    if (target == null) { toast(tStr('caelbit.pointer.need_target', null, 'Type the address to find in hex (copy it from the scan results).')); $('#ptr-target').focus(); return; }
     const maxOff = parseHex($('#ptr-offset').value);
-    if (maxOff == null || maxOff <= 0) { toast('Max offset must be a hex number like 1000.'); return; }
+    if (maxOff == null || maxOff <= 0) { toast(tStr('caelbit.pointer.need_offset', null, 'Max offset must be a hex number like 1000.')); return; }
     const depth = Math.max(1, Math.min(7, parseInt($('#ptr-depth').value, 10) || 4));
     const options = {
       max_depth: depth,
@@ -2888,7 +3108,7 @@
     try {
       await invoke('pointer_add', { index, name: 'Pointer to ' + (target != null ? hexA(target) : 'value') });
       await loadTable();
-      toast('Added. Rename it in the table (click Edit).', 'ok');
+      toast(tStr('caelbit.pointer.added_toast', null, 'Added. Rename it in the table (click Edit).'), 'ok');
     } catch (e) { fail(e); }
   }
 
@@ -2898,6 +3118,7 @@
     S.ptrVt = out.value_type;
     const tb = $('#ptr-table tbody');
     const same = tb.children.length === out.rows.length && out.rows.every((r, i) => tb.children[i].dataset.index === String(r.index));
+    const addLabel = tStr('caelbit.pointer.add_to_table', null, 'Add to table');
     if (same) {
       out.rows.forEach((r, i) => {
         const tds = tb.children[i].children;
@@ -2906,10 +3127,12 @@
         const v = r.value ?? '';
         if (tds[3].textContent !== v) tds[3].textContent = v;
         tds[2].classList.toggle('changed', out.target != null && r.points_to != null && r.points_to !== out.target);
+        const btn = $('button', tds[4]);
+        if (btn && btn.textContent !== addLabel) btn.textContent = addLabel;
       });
     } else {
       tb.replaceChildren(...out.rows.map(r => {
-        const add = h('button', { class: 'btn small', text: 'Add to table' });
+        const add = h('button', { class: 'btn small', text: addLabel });
         add.addEventListener('click', () => addPointerToTable(r.index, out.target));
         return h('tr', { 'data-index': r.index },
           h('td', { class: 'mono', text: r.base }),
@@ -2920,9 +3143,13 @@
       }));
     }
     const total = out.total;
-    $('#ptr-count').textContent = total ? `${fmtInt(total)} pointer chain${total === 1 ? '' : 's'}` + (out.target != null ? ` to ${hexA(out.target)}` : '') : 'No pointer chains';
+    $('#ptr-count').textContent = total
+      ? tCount('caelbit.count.chains', total) + (out.target != null ? ` → ${hexA(out.target)}` : '')
+      : (out.target != null ? tStr('caelbit.pointer.no_chains', null, 'No pointer chains') : tStr('caelbit.pointer.no_scan_yet', null, 'No pointer scan yet'));
     const pages = Math.max(1, Math.ceil(total / PAGE));
-    $('#ptr-range').textContent = total > PAGE ? `${fmtInt(S.ptr.page * PAGE + 1)}–${fmtInt(Math.min(total, (S.ptr.page + 1) * PAGE))}` : '';
+    $('#ptr-range').textContent = total > PAGE
+      ? tStr('caelbit.scan.range', { start: fmtInt(S.ptr.page * PAGE + 1), end: fmtInt(Math.min(total, (S.ptr.page + 1) * PAGE)), total: fmtInt(total) }, `${fmtInt(S.ptr.page * PAGE + 1)}–${fmtInt(Math.min(total, (S.ptr.page + 1) * PAGE))}`)
+      : '';
     $('#ptr-prev').disabled = S.ptr.page === 0;
     $('#ptr-next').disabled = S.ptr.page >= pages - 1;
     $('#btn-ptr-clear').disabled = total === 0;
@@ -2931,15 +3158,20 @@
   }
 
   async function filterPointers(mode) {
-    if (!S.attached) { toast('Choose a program first (the restarted game).'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const text = (mode === 'address' ? $('#ptr-f-addr') : $('#ptr-f-val')).value.trim();
-    if (!text) { toast(mode === 'address' ? 'Type the new address.' : 'Type the value.'); return; }
+    if (!text) {
+      toast(mode === 'address'
+        ? tStr('caelbit.pointer.need_addr', null, 'Type the new address.')
+        : tStr('caelbit.pointer.need_val', null, 'Type the value.'));
+      return;
+    }
     try {
       const before = S.ptr.total;
       const n = await invoke('pointer_filter', { mode, text });
       S.ptr.page = 0;
       await loadPointers();
-      toast(`Kept ${fmtInt(n)} of ${fmtInt(before)} chains.`, n ? 'ok' : 'info');
+      toast(tStr('caelbit.pointer.kept_toast', { kept: fmtInt(n), before: fmtInt(before) }, `Kept ${fmtInt(n)} of ${fmtInt(before)} chains.`), n ? 'ok' : 'info');
     } catch (e) { fail(e); }
   }
 
@@ -2947,23 +3179,14 @@
   // Each refresh reads the bytes on screen once; the cells are updated in place, so values
   // that change can flash. Addresses are plain JS numbers (user-space addresses are far
   // below 2^53). Text from memory always goes in as text.
-  const MEM_MODES = [
-    ['bytes', 'Bytes (hex)'],
-    ['u32', '4-byte whole numbers'],
-    ['i32', '4-byte whole numbers, can be negative'],
-    ['f32', 'Decimal numbers (float)'],
-    ['u64', '8-byte whole numbers'],
-    ['i64', '8-byte whole numbers, can be negative'],
-    ['f64', 'Decimal numbers, precise (double)'],
-    ['u16', '2-byte whole numbers'],
-    ['i16', '2-byte whole numbers, can be negative'],
-  ];
+  const MEM_MODE_KEYS = ['bytes', 'u32', 'i32', 'f32', 'u64', 'i64', 'f64', 'u16', 'i16'];
+  const memModes = () => MEM_MODE_KEYS.map(k => [k, vtypeLabel(k)]);
   const VSIZE = { u8: 1, i8: 1, u16: 2, i16: 2, u32: 4, i32: 4, f32: 4, u64: 8, i64: 8, f64: 8 };
   const NUM_TYPES = ['u8', 'i8', 'u16', 'i16', 'u32', 'i32', 'u64', 'i64', 'f32', 'f64'];
   const MEM_MAX = 0x7FFFFFFFFFFF; // highest user-space address on 64-bit Windows
   const MEM_EXTRA = 64; // read a little past the screen, for the panel on the right
   const memStep = mode => (mode === 'bytes' ? 16 : VSIZE[mode]);
-  const memModeFor = vt => (MEM_MODES.some(([k]) => k === vt) ? vt : 'bytes');
+  const memModeFor = vt => (MEM_MODE_KEYS.includes(vt) ? vt : 'bytes');
   const memType = () => (S.mem.mode === 'bytes' ? 'u8' : S.mem.mode);
   const hex2 = b => (b < 16 ? '0' : '') + b.toString(16).toUpperCase();
   const memChar = b => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.');
@@ -3099,7 +3322,7 @@
 
   function openMemory(addr, vt) {
     if (addr == null) return;
-    if (!S.attached) { toast('Choose a program first (button at the top left).'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const m = S.mem;
     if (m.anchor != null && m.anchor !== addr) {
       m.history.push(m.anchor);
@@ -3118,8 +3341,8 @@
 
   async function memGo() {
     const text = $('#mem-addr').value.trim();
-    if (!text) { toast('Type an address, e.g. 1F2A3B4C or Game.exe+1A2B.'); $('#mem-addr').focus(); return; }
-    if (!S.attached) { toast('Choose a program first (button at the top left).'); return; }
+    if (!text) { toast(tStr('caelbit.mem.need_addr', null, 'Type an address, e.g. 1F2A3B4C or Game.exe+1A2B.')); $('#mem-addr').focus(); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     try {
       const addr = await invoke('resolve_address', { expr: text });
       openMemory(addr, memType());
@@ -3205,9 +3428,9 @@
     const rows = [];
     if (m.mode === 'bytes') {
       thead.replaceChildren(h('tr', {},
-        h('th', { class: 'addr', text: 'Address' }),
+        h('th', { class: 'addr', text: tStr('caelbit.mem.col_address', null, 'Address') }),
         Array.from({ length: 16 }, (_, i) => h('th', { class: 'b', text: hex2(i) })),
-        h('th', { class: 'asc', text: 'As text' })));
+        h('th', { class: 'asc', text: tStr('caelbit.mem.col_as_text', null, 'As text') })));
       for (let r = 0; r < m.rows; r++) {
         const a0 = m.base + r * 16;
         const tds = [h('td', { class: 'addr', text: hexA(a0) })];
@@ -3224,12 +3447,12 @@
         rows.push(h('tr', { 'data-row': a0 }, tds));
       }
     } else {
-      const label = MEM_MODES.find(([k]) => k === m.mode)[1];
+      const label = vtypeLabel(m.mode);
       thead.replaceChildren(h('tr', {},
-        h('th', { class: 'addr', text: 'Address' }),
-        h('th', { class: 'off', text: 'Offset', title: 'Distance in bytes (hex) from the address you opened. Values that belong together are often a few bytes apart.' }),
+        h('th', { class: 'addr', text: tStr('caelbit.mem.col_address', null, 'Address') }),
+        h('th', { class: 'off', text: tStr('caelbit.mem.col_offset', null, 'Offset'), title: tStr('caelbit.mem.col_offset_title', null, 'Distance in bytes (hex) from the address you opened.') }),
         h('th', { class: 'v', text: label }),
-        h('th', { class: 'hx', text: 'Bytes' })));
+        h('th', { class: 'hx', text: tStr('caelbit.mem.col_bytes', null, 'Bytes') })));
       for (let r = 0; r < m.rows; r++) {
         const a = m.base + r * step;
         const d = a - m.anchor;
@@ -3311,7 +3534,10 @@
     if (a == null || !S.attached) {
       if (m.insp !== 'empty') {
         m.insp = 'empty';
-        box.replaceChildren(h('h4', { text: 'This address as…' }), h('p', { class: 'muted small', text: 'Click a value to see it here as every type, as text, and as a pointer to somewhere else.' }));
+        box.replaceChildren(
+          h('h4', { dir: 'auto', text: tStr('caelbit.mem.inspect_empty_title', null, 'This address as…') }),
+          h('p', { class: 'muted small', dir: 'auto', text: tStr('caelbit.mem.inspect_empty_body', null, 'Click a value to inspect it as every type, as text, and as a pointer.') }),
+        );
       }
       return;
     }
@@ -3322,23 +3548,24 @@
         const v = h('span', { class: 'v' });
         let btn = h('span');
         if (vt) {
-          const vtDesc = (VTYPES.find(([key]) => key === vt) || [vt, vt])[1];
-          btn = h('button', { type: 'button', class: 'btn small', text: '+', 'aria-label': `Add ${vtDesc} to table`, title: `Add to the table as ${vtDesc}` });
+          const vtDesc = vtypeLabel(vt);
+          const addAria = tStr('caelbit.a11y.add_type_to_table', { type: vtDesc }, `Add ${vtDesc} to table`);
+          btn = h('button', { type: 'button', class: 'btn small', text: '+', 'aria-label': addAria, title: addAria });
           btn.addEventListener('click', () => memAddToTable(a, vt));
         }
         rows.push(h('div', { class: 'insp-row' }, h('span', { class: 'k', text: k }), v, btn));
         return v;
       };
-      for (const vt of NUM_TYPES) vs[vt] = row(SHORT[vt], vt);
-      vs.hex = row('Hex', null);
-      vs.string = row('Text', 'string');
-      vs.utf16 = row('Text (wide)', 'utf16');
+      for (const vt of NUM_TYPES) vs[vt] = row(shortType(vt), vt);
+      vs.hex = row(tStr('caelbit.mem.inspect_hex', null, 'Hex'), null);
+      vs.string = row(shortType('string'), 'string');
+      vs.utf16 = row(shortType('utf16'), 'utf16');
       const pv = h('span', { class: 'v' });
-      const follow = h('button', { class: 'btn small', text: 'Follow', title: 'Browse the memory this points to' });
+      const follow = h('button', { class: 'btn small', text: tStr('caelbit.mem.inspect_follow', null, 'Follow'), title: tStr('caelbit.mem.inspect_follow_title', null, 'Browse the memory this points to') });
       follow.addEventListener('click', () => { const p = memPointerAt(a); if (p != null) openMemory(p, memType()); });
-      rows.push(h('div', { class: 'insp-row', title: "The 8 bytes here read as an address. If nothing can be read there, it's probably not a pointer." }, h('span', { class: 'k', text: 'Pointer' }), pv, follow));
+      rows.push(h('div', { class: 'insp-row' }, h('span', { class: 'k', text: tStr('caelbit.mem.inspect_pointer', null, 'Pointer') }), pv, follow));
       const place = h('div', { class: 'muted small insp-place' });
-      box.replaceChildren(h('h4', { text: `At ${hexA(a)}` }), place, ...rows);
+      box.replaceChildren(h('h4', { dir: 'auto', text: tStr('caelbit.mem.inspect_at', { addr: hexA(a) }, `At ${hexA(a)}`) }), place, ...rows);
       m.insp = { a, vs, pv, follow, ptr: undefined };
       memPlace(a).then(p => { if (m.insp && m.insp.a === a && p) place.textContent = p.place.includes('+') ? p.place : ''; });
     }
@@ -3347,9 +3574,10 @@
     for (const vt of NUM_TYPES) { const b = memBytes(a, VSIZE[vt]); set(I.vs[vt], b ? decodeNum(vt, b) : '??'); }
     const b8 = memBytesUpTo(a, 8);
     set(I.vs.hex, b8 && b8.length ? Array.from(b8, hex2).join(' ') : '??');
+    const emptyVal = tStr('caelbit.mem.inspect_empty_val', null, '(empty)');
     for (const k of ['string', 'utf16']) {
       const t = memText(a, k === 'utf16');
-      set(I.vs[k], !t ? '??' : t.bytes ? `"${t.text}"` : '(empty)');
+      set(I.vs[k], !t ? '??' : t.bytes ? `"${t.text}"` : emptyVal);
     }
     const p = memPointerAt(a);
     if (p !== I.ptr) {
@@ -3357,9 +3585,10 @@
       I.follow.disabled = p == null;
       set(I.pv, p == null ? '—' : hexA(p));
       if (p != null) {
+        const notReadable = tStr('caelbit.mem.inspect_not_readable', null, ' – not readable');
         memPlace(p).then(pl => {
           if (!pl || m.insp !== I || I.ptr !== p) return;
-          set(I.pv, hexA(p) + (pl.place.includes('+') ? ` (${pl.place})` : '') + (pl.readable ? '' : ' – not readable'));
+          set(I.pv, hexA(p) + (pl.place.includes('+') ? ` (${pl.place})` : '') + (pl.readable ? '' : notReadable));
           I.follow.disabled = !pl.readable;
         });
       }
@@ -3373,28 +3602,28 @@
         const t = memText(a, vt === 'utf16');
         length = t && t.bytes ? t.bytes : 16;
       }
-      await invoke('entry_add_address', { addr: a, value_type: vt, name: `${SHORT[vt] || vt} at ${hexA(a)}`, length });
+      await invoke('entry_add_address', { addr: a, value_type: vt, name: `${shortType(vt)} at ${hexA(a)}`, length });
       await loadTable();
-      toast('Added to the table.', 'ok', 5000, { label: 'Show table', onClick: () => switchTab('table') });
+      toast(tStr('caelbit.mem.added_toast', null, 'Added to the table.'), 'ok', 5000, { label: tStr('caelbit.mem.show_table', null, 'Show table'), onClick: () => switchTab('table') });
     } catch (e) { fail(e); }
   }
 
   async function memWrite(a, text) {
     const vt = S.mem.mode === 'bytes' ? 'bytes' : S.mem.mode;
     const res = await invoke('write_addresses', { addrs: [a], value_type: vt, text });
-    afterWrite(res, `Changed the value at ${hexA(a)}.`);
+    afterWrite(res, tStr('caelbit.mem.changed_at', { addr: hexA(a) }, `Changed the value at ${hexA(a)}.`));
     memRefresh();
     refreshTableValues();
   }
 
   function memEditAt(a) {
     const m = S.mem;
-    if (!S.attached) { toast('Choose a program first.'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const td = $(m.mode === 'bytes' ? `#mem-table td.b[data-a="${a}"]` : `#mem-table td.v[data-a="${a}"]`);
     if (!td || m.editing) return;
-    if (!memBytes(a, m.mode === 'bytes' ? 1 : memStep(m.mode))) { toast("This address can't be read, so it can't be changed."); return; }
+    if (!memBytes(a, m.mode === 'bytes' ? 1 : memStep(m.mode))) { toast(tStr('caelbit.mem.cant_read', null, 'This address cannot be read, so it cannot be changed.')); return; }
     const old = td.textContent;
-    const inp = h('input', { type: 'text', value: old, spellcheck: 'false', title: m.mode === 'bytes' ? 'Hex bytes, e.g. FF or 64 00 00 00 (written from here on)' : '' });
+    const inp = h('input', { type: 'text', dir: 'ltr', value: old, spellcheck: 'false', title: m.mode === 'bytes' ? tStr('caelbit.mem.change_bytes_label', null, 'New bytes in hex, e.g. FF or 64 00 00 00 (written from this address on):') : '' });
     m.editing = td;
     td.classList.remove('chg');
     td.replaceChildren(inp);
@@ -3429,13 +3658,15 @@
     const m = S.mem;
     const n = m.mode === 'bytes' ? 1 : memStep(m.mode);
     const b = memBytes(a, n);
-    if (!b) { toast("This address can't be read, so it can't be changed."); return; }
+    if (!b) { toast(tStr('caelbit.mem.cant_read', null, 'This address cannot be read, so it cannot be changed.')); return; }
     const cur = m.mode === 'bytes' ? hex2(b[0]) : decodeNum(m.mode, b);
     const text = await promptBox({
-      title: `Change the value at ${hexA(a)}`,
-      label: m.mode === 'bytes' ? 'New bytes in hex, e.g. FF or 64 00 00 00 (written from this address on):' : `New value (${(MEM_MODES.find(([k]) => k === m.mode) || [])[1]}):`,
+      title: tStr('caelbit.mem.change_title', { addr: hexA(a) }, `Change the value at ${hexA(a)}`),
+      label: m.mode === 'bytes'
+        ? tStr('caelbit.mem.change_bytes_label', null, 'New bytes in hex, e.g. FF or 64 00 00 00 (written from this address on):')
+        : tStr('caelbit.mem.change_val_label', { type: vtypeLabel(m.mode) }, `New value (${vtypeLabel(m.mode)}):`),
       value: cur,
-      okLabel: 'Change',
+      okLabel: tStr('caelbit.mem.change_btn', null, 'Change'),
     });
     if (text == null || text === cur) return;
     try { await memWrite(a, text); } catch (e) { fail(e); }
@@ -3450,24 +3681,24 @@
     const value = b ? decodeNum(vt, b) : null;
     const ptr = memPointerAt(a);
     const known = m.places.get(a);
-    const addTypes = NUM_TYPES.map(t => ({ label: (VTYPES.find(([k]) => k === t) || [t, t])[1], checked: t === vt && m.mode !== 'bytes', action: () => memAddToTable(a, t) }));
+    const addTypes = NUM_TYPES.map(t => ({ label: vtypeLabel(t), checked: t === vt && m.mode !== 'bytes', action: () => memAddToTable(a, t) }));
     return [
-      m.mode !== 'bytes' ? { label: 'Add to table', action: () => memAddToTable(a, vt) } : null,
-      { label: m.mode === 'bytes' ? 'Add to table as' : 'Add to table as another type', items: [...addTypes, '-', { label: 'Text', action: () => memAddToTable(a, 'string') }, { label: 'Text (UTF-16, "wide")', action: () => memAddToTable(a, 'utf16') }] },
-      { label: 'Change value…', shortcut: 'Enter', disabled: !att || !b, hint: !att ? 'Choose a program first' : "This address can't be read", action: () => memChangeValue(a) },
+      m.mode !== 'bytes' ? { label: tStr('caelbit.ctx.add_to_table', null, 'Add to table'), action: () => memAddToTable(a, vt) } : null,
+      { label: m.mode === 'bytes' ? tStr('caelbit.ctx.add_as', null, 'Add to table as') : tStr('caelbit.ctx.add_as_other', null, 'Add to table as another type'), items: [...addTypes, '-', { label: vtypeLabel('string'), action: () => memAddToTable(a, 'string') }, { label: vtypeLabel('utf16'), action: () => memAddToTable(a, 'utf16') }] },
+      { label: tStr('caelbit.ctx.change_value', null, 'Change value…'), shortcut: 'Enter', disabled: !att || !b, hint: '', action: () => memChangeValue(a) },
       '-',
-      { label: 'Follow pointer', disabled: ptr == null, hint: "The 8 bytes here don't look like an address", title: ptr != null ? `Go to ${hexA(ptr)}` : '', action: () => openMemory(ptr, vt) },
-      { label: 'Start from here', disabled: a === m.anchor, hint: 'This is already the start (offset 0)', title: 'Make this address offset 0', action: () => openMemory(a, vt) },
-      { label: 'Back', shortcut: 'Backspace', disabled: !m.history.length, hint: 'Nothing to go back to', action: memBack },
-      { label: 'Pointer scan for this address…', disabled: !att, hint: 'Choose a program first', action: () => startPointerFor(a, vt) },
+      { label: tStr('caelbit.ctx.follow_pointer', null, 'Follow pointer'), disabled: ptr == null, hint: '', title: ptr != null ? hexA(ptr) : '', action: () => openMemory(ptr, vt) },
+      { label: tStr('caelbit.ctx.start_from_here', null, 'Start from here'), disabled: a === m.anchor, hint: '', action: () => openMemory(a, vt) },
+      { label: tStr('caelbit.mem.back', null, 'Back'), shortcut: 'Backspace', disabled: !m.history.length, hint: '', action: memBack },
+      { label: tStr('caelbit.ctx.pointer_scan', null, 'Pointer scan for this address…'), disabled: !att, hint: '', action: () => startPointerFor(a, vt) },
       '-',
-      { label: 'Copy', items: [
-        { label: 'Address', action: () => copyText(hexA(a), 'the address') },
-        { label: 'Address as game file + offset', disabled: !known || !known.place.includes('+'), hint: 'This address is not inside one of the game files', title: known ? known.place : '', action: () => copyText(known.place, 'the address') },
-        { label: 'Value', disabled: value == null, hint: "This address can't be read", action: () => copyText(value, 'the value') },
-        { label: 'Bytes (hex)', disabled: !memBytes(a, 8), hint: "This address can't be read", action: () => copyText(Array.from(memBytes(a, 8), hex2).join(' '), 'the bytes') },
+      { label: tStr('caelbit.ctx.copy', null, 'Copy'), items: [
+        { label: tStr('caelbit.ctx.address', null, 'Address'), action: () => copyText(hexA(a), tStr('caelbit.ctx.address', null, 'Address')) },
+        { label: tStr('caelbit.ctx.address_module', null, 'Address as game file + offset'), disabled: !known || !known.place.includes('+'), hint: '', title: known ? known.place : '', action: () => copyText(known.place, tStr('caelbit.ctx.address', null, 'Address')) },
+        { label: tStr('caelbit.ctx.value', null, 'Value'), disabled: value == null, hint: '', action: () => copyText(value, tStr('caelbit.ctx.value', null, 'Value')) },
+        { label: tStr('caelbit.ctx.bytes_hex', null, 'Bytes (hex)'), disabled: !memBytes(a, 8), hint: '', action: () => copyText(Array.from(memBytes(a, 8), hex2).join(' '), tStr('caelbit.ctx.bytes_hex', null, 'Bytes (hex)')) },
       ] },
-      { label: 'Go to address…', shortcut: 'Ctrl+G', action: () => { $('#mem-addr').focus(); $('#mem-addr').select(); } },
+      { label: tStr('caelbit.ctx.go_to_address', null, 'Go to address…'), shortcut: 'Ctrl+G', action: () => { $('#mem-addr').focus(); $('#mem-addr').select(); } },
     ];
   }
 
@@ -3510,10 +3741,16 @@
     if (handled) { e.preventDefault(); e.stopPropagation(); }
   }
 
+  function fillMemModeSelect() {
+    const sel = $('#mem-mode');
+    if (!sel) return;
+    sel.replaceChildren(...memModes().map(([k, l]) => h('option', { value: k, text: l })));
+    sel.value = S.mem.mode;
+  }
+
   function wireMemory() {
     const sel = $('#mem-mode');
-    sel.replaceChildren(...MEM_MODES.map(([k, l]) => h('option', { value: k, text: l })));
-    sel.value = S.mem.mode;
+    fillMemModeSelect();
     sel.addEventListener('change', () => { memSetMode(sel.value); $('#mem-wrap').focus(); });
     $('#mem-go').addEventListener('click', memGo);
     $('#mem-addr').addEventListener('keydown', e => {
@@ -3556,54 +3793,74 @@
   // ------------------------------------------------------------------ settings
   // The "Let Claude use CaelBit" part of Settings. Unlike the rest of the dialog it works at once
   // (it starts or stops a connection), so it has buttons instead of tick boxes.
-  function claudeSection(first) {
+  function claudeSection(first, onUpdate) {
     const box = h('div', { class: 'claude-box', id: 'claude-box' });
     let moreOpen = false;
     const run = async (cmd, args) => {
-      try { render(await invoke(cmd, args)); } catch (e) { fail(e); }
+      try {
+        const next = await invoke(cmd, args);
+        if (onUpdate) onUpdate(next);
+        render(next);
+      } catch (e) { fail(e); }
     };
     function render(c) {
       const problem = c.enabled && !c.running;
-      const pill = h('span', { id: 'claude-pill', class: 'pill' + (problem ? ' bad' : c.running ? ' on' : ''), text: problem ? 'Problem' : c.running ? 'On' : 'Off' });
-      const toggle = h('button', { id: 'claude-toggle', class: 'btn small' + (c.enabled ? '' : ' primary'), text: c.enabled ? 'Turn off' : 'Turn on' });
+      const pill = h('span', {
+        id: 'claude-pill',
+        class: 'pill' + (problem ? ' bad' : c.running ? ' on' : ''),
+        text: problem
+          ? tStr('caelbit.claude.status_problem', null, 'Problem')
+          : c.running
+            ? tStr('caelbit.claude.status_on', null, 'On')
+            : tStr('caelbit.claude.status_off', null, 'Off'),
+      });
+      const toggle = h('button', {
+        id: 'claude-toggle',
+        class: 'btn small' + (c.enabled ? '' : ' primary'),
+        text: c.enabled ? tStr('caelbit.claude.turn_off', null, 'Turn off') : tStr('caelbit.claude.turn_on', null, 'Turn on'),
+      });
       toggle.addEventListener('click', () => run('claude_set', { enabled: !c.enabled, port: null }));
       const kids = [
-        h('div', { class: 'claude-head' }, h('b', { text: 'Let Claude use CaelBit' }), pill, toggle),
-        h('span', { class: 'muted small', text: 'Claude is an AI assistant. When this is on, Claude can scan, add table entries, change values and open tables in this CaelBit for you, in the background, while you keep using your mouse and keyboard. Only programs on this PC can connect, and everything Claude does is written to the Log tab. Turning it on or off works at once; it doesn\'t wait for Save.' }),
+        h('div', { class: 'claude-head' }, h('b', { text: tStr('caelbit.claude.title', null, 'Let Claude use CaelBit') }), pill, toggle),
+        h('span', { class: 'muted small', text: tStr('caelbit.claude.desc', null, 'Claude is an AI assistant. When enabled, Claude can scan, add table entries, change values, and open tables in the background over MCP. Only local programs can connect, and all actions appear in the Log tab. Changes apply immediately.') }),
       ];
-      if (problem) kids.push(h('div', { id: 'claude-error', class: 'claude-error', text: c.error || 'The connection couldn\'t start.' }));
+      if (problem) kids.push(h('div', { id: 'claude-error', class: 'claude-error', text: c.error || tStr('caelbit.claude.error_fallback', null, "The connection couldn't start.") }));
       if (c.running) {
-        const copyCmd = h('button', { id: 'claude-copy-command', class: 'btn small', text: 'Copy the setup command' });
-        copyCmd.addEventListener('click', () => copyText(c.command, 'the setup command'));
+        const copyCmd = h('button', { id: 'claude-copy-command', class: 'btn small', text: tStr('caelbit.claude.copy_cmd', null, 'Copy the setup command') });
+        copyCmd.addEventListener('click', () => copyText(c.command, tStr('caelbit.claude.copy_cmd', null, 'Copy the setup command')));
         kids.push(h('div', { id: 'claude-setup', class: 'claude-setup' },
-          h('b', { text: 'Connect Claude to it (once)' }),
-          h('div', {}, h('span', { text: 'Claude desktop app: in Claude\'s Settings, open Extensions, then Advanced settings. Click Install Extension… and pick ' }), h('b', { text: 'CaelBit-for-Claude.mcpb' }), h('span', { text: ' from CaelBit\'s folder.' })),
-          h('div', { class: 'claude-line' }, h('span', { text: 'Claude Code: paste this into a terminal.' }), copyCmd),
-          h('span', { class: 'muted small', text: 'Then ask Claude to check CaelBit\'s status. The README has the steps in full.' })));
+          h('b', { text: tStr('caelbit.claude.setup_title', null, 'Connect Claude to it (once)') }),
+          h('div', {},
+            h('span', { text: tStr('caelbit.claude.setup_desktop_prefix', null, 'Claude desktop app: open Settings, Extensions, Advanced settings, click Install Extension…, and pick ') }),
+            h('b', { dir: 'ltr', text: 'CaelBit-for-Claude.mcpb' }),
+            h('span', { text: tStr('caelbit.claude.setup_desktop_suffix', null, " from CaelBit's folder.") })),
+          h('div', { class: 'claude-line' }, h('span', { text: tStr('caelbit.claude.setup_code', null, 'Claude Code: paste this command into a terminal.') }), copyCmd),
+          h('span', { class: 'muted small', text: tStr('caelbit.claude.setup_footer', null, "Then ask Claude to check CaelBit's status. The README has the full steps.") })));
       }
       if (c.enabled) {
-        const copyAddr = h('button', { class: 'btn small', text: 'Copy' });
-        copyAddr.addEventListener('click', () => copyText(c.address, 'the address'));
-        const copyKey = h('button', { id: 'claude-copy-key', class: 'btn small', text: 'Copy' });
-        copyKey.addEventListener('click', () => copyText(c.token, 'the key'));
-        const newKey = h('button', { id: 'claude-new-key', class: 'btn small', text: 'New key', title: 'Make a new key. Anything set up with the old key stops working until it is set up again.' });
+        const copyLabel = tStr('caelbit.claude.copy', null, 'Copy');
+        const copyAddr = h('button', { class: 'btn small', text: copyLabel });
+        copyAddr.addEventListener('click', () => copyText(c.address, tStr('caelbit.claude.address', null, 'Address')));
+        const copyKey = h('button', { id: 'claude-copy-key', class: 'btn small', text: copyLabel });
+        copyKey.addEventListener('click', () => copyText(c.token, tStr('caelbit.claude.key', null, 'Key')));
+        const newKey = h('button', { id: 'claude-new-key', class: 'btn small', text: tStr('caelbit.claude.new_key', null, 'New key'), title: tStr('caelbit.claude.new_key_title', null, 'Generate a new key. Clients using the old key stop working until reconfigured.') });
         newKey.addEventListener('click', () => run('claude_new_key'));
-        const port = h('input', { id: 'claude-port', type: 'number', class: 'claude-port', min: 1024, max: 65535, value: c.port, 'aria-label': 'Port' });
-        const usePort = h('button', { id: 'claude-port-apply', class: 'btn small', text: 'Use this port' });
+        const port = h('input', { id: 'claude-port', type: 'number', dir: 'ltr', class: 'claude-port', min: 1024, max: 65535, value: c.port, 'aria-label': tStr('caelbit.a11y.port', null, 'Port') });
+        const usePort = h('button', { id: 'claude-port-apply', class: 'btn small', text: tStr('caelbit.claude.use_port', null, 'Use this port') });
         const applyPort = () => {
           const n = Number(port.value);
-          if (!Number.isInteger(n) || n < 1024 || n > 65535) { toast('A port is a whole number between 1024 and 65535.', 'warn'); return; }
+          if (!Number.isInteger(n) || n < 1024 || n > 65535) { toast(tStr('caelbit.claude.bad_port', null, 'A port is a whole number between 1024 and 65535.'), 'warn'); return; }
           run('claude_set', { enabled: true, port: n });
         };
         usePort.addEventListener('click', applyPort);
         port.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); applyPort(); } });
         const more = h('details', { id: 'claude-more', class: 'claude-more', open: moreOpen || problem },
-          h('summary', { text: 'Address, key and port' }),
+          h('summary', { text: tStr('caelbit.claude.more_summary', null, 'Address, key, and port') }),
           h('div', { class: 'claude-grid' },
-            h('span', { class: 'k', text: 'Address' }), h('span', { id: 'claude-address', class: 'mono v', text: c.address }), h('span', {}, copyAddr),
-            h('span', { class: 'k', text: 'Key' }), h('span', { id: 'claude-key', class: 'mono v', text: c.token ? '••••••••••••' + c.token.slice(-4) : '' }), h('span', { class: 'claude-btns' }, copyKey, newKey),
-            h('span', { class: 'k', text: 'Port' }), h('span', {}, port), h('span', {}, usePort)),
-          h('span', { class: 'muted small', text: 'The key is a password for this connection. The Claude desktop app finds the port and the key by itself; other programs need them. A port is a number programs on one PC use to find each other: change it only if another program already uses this one.' }));
+            h('span', { class: 'k', text: tStr('caelbit.claude.address', null, 'Address') }), h('span', { id: 'claude-address', class: 'mono v', dir: 'ltr', text: c.address }), h('span', {}, copyAddr),
+            h('span', { class: 'k', text: tStr('caelbit.claude.key', null, 'Key') }), h('span', { id: 'claude-key', class: 'mono v', dir: 'ltr', text: c.token ? '••••••••••••' + c.token.slice(-4) : '' }), h('span', { class: 'claude-btns' }, copyKey, newKey),
+            h('span', { class: 'k', text: tStr('caelbit.claude.port', null, 'Port') }), h('span', {}, port), h('span', {}, usePort)),
+          h('span', { class: 'muted small', text: tStr('caelbit.claude.more_help', null, 'The key protects this local MCP connection. Change the port only if another program already uses it.') }));
         more.addEventListener('toggle', () => { moreOpen = more.open; });
         kids.push(more);
       }
@@ -3613,12 +3870,33 @@
     return box;
   }
 
-  // The choices Settings offers, as [milliseconds between two runs, what the list says].
-  const FREEZE_SPEEDS = [[100, '10 times a second (normal)'], [50, '20 times a second'], [20, '50 times a second'], [10, '100 times a second (fastest)']];
-  const REFRESH_SPEEDS = [[1000, 'Once a second'], [500, 'Twice a second'], [300, 'About 3 times a second (normal)'], [200, '5 times a second'], [100, '10 times a second']];
+  // The choices Settings offers, as [milliseconds between two runs, locale key, fallback].
+  const FREEZE_SPEED_DEFS = [
+    [100, 'caelbit.prefs.speed_freeze_100', '10 times a second (normal)'],
+    [50, 'caelbit.prefs.speed_freeze_50', '20 times a second'],
+    [20, 'caelbit.prefs.speed_freeze_20', '50 times a second'],
+    [10, 'caelbit.prefs.speed_freeze_10', '100 times a second (fastest)'],
+  ];
+  const REFRESH_SPEED_DEFS = [
+    [1000, 'caelbit.prefs.speed_refresh_1000', 'Once a second'],
+    [500, 'caelbit.prefs.speed_refresh_500', 'Twice a second'],
+    [300, 'caelbit.prefs.speed_refresh_300', 'About 3 times a second (normal)'],
+    [200, 'caelbit.prefs.speed_refresh_200', '5 times a second'],
+    [100, 'caelbit.prefs.speed_refresh_100', '10 times a second'],
+  ];
+  const freezeSpeeds = () => FREEZE_SPEED_DEFS.map(([ms, k, fb]) => [ms, tStr(k, null, fb)]);
+  const refreshSpeeds = () => REFRESH_SPEED_DEFS.map(([ms, k, fb]) => [ms, tStr(k, null, fb)]);
   const THEME_CYCLE = ['system', 'light', 'dark'];
-  const THEME_LABELS = { system: 'System', light: 'Light', dark: 'Dark' };
-  const THEME_MODES = [['system', 'Follow system'], ['light', 'Light'], ['dark', 'Dark']];
+  const themeLabel = mode => {
+    if (mode === 'light') return tStr('common.toolbar.theme_light', null, 'Light');
+    if (mode === 'dark') return tStr('common.toolbar.theme_dark', null, 'Dark');
+    return tStr('common.toolbar.theme_system', null, 'System');
+  };
+  const themeModes = () => [
+    ['system', tStr('caelbit.prefs.theme_follow_system', null, 'Follow system')],
+    ['light', tStr('common.toolbar.theme_light', null, 'Light')],
+    ['dark', tStr('common.toolbar.theme_dark', null, 'Dark')],
+  ];
   const BUILTIN_COLOR_THEMES = [
     ['default', 'Default'],
     ['catppuccin', 'Catppuccin'],
@@ -3633,7 +3911,33 @@
     ['solarized', 'Solarized'],
     ['tokyo-night', 'Tokyo Night'],
   ];
-  const OFF_ON_CHOICES = [['off', 'Off'], ['on', 'On']];
+  const offOnChoices = () => [
+    ['off', tStr('caelbit.prefs.off', null, 'Off')],
+    ['on', tStr('caelbit.prefs.on', null, 'On')],
+  ];
+
+  function displayThemeName(theme) {
+    if (!theme) return '';
+    if (window.CaelUI && typeof window.CaelUI.themeDisplayName === 'function') {
+      return window.CaelUI.themeDisplayName(theme);
+    }
+    return String(theme.name || theme.id || '');
+  }
+
+  function themeOptionLabel(theme) {
+    const base = displayThemeName(theme);
+    return theme && theme.is_user
+      ? tStr('caelbit.dialog.theme_custom_suffix', { name: base }, `${base} (Custom)`)
+      : base;
+  }
+
+  function orderedThemeList() {
+    const raw = themeList();
+    if (window.CaelUI && typeof window.CaelUI.orderThemes === 'function') {
+      return window.CaelUI.orderThemes(raw);
+    }
+    return raw;
+  }
 
   function sanitizeColorTheme(raw) {
     const clean = String(raw || '').trim().toLowerCase();
@@ -3723,8 +4027,12 @@
     try {
       const m = await invoke('app_memory_usage');
       if (!S.showRamMetrics || !m) return;
-      el.textContent = `RAM ${fmtMb(m.total_bytes)}`;
-      el.title = `Total: ${fmtMb(m.total_bytes)} (App: ${fmtMb(m.app_bytes)}, WebView: ${fmtMb(m.webview_bytes)} across ${m.webview_processes || 0} process${m.webview_processes === 1 ? '' : 'es'})`;
+      const total = fmtMb(m.total_bytes);
+      const app = fmtMb(m.app_bytes);
+      const webview = fmtMb(m.webview_bytes);
+      const processes = tCount('caelbit.count.processes', m.webview_processes || 0);
+      el.textContent = tStr('caelbit.dialog.ram_label', { total }, `RAM ${total}`);
+      el.title = tStr('caelbit.dialog.ram_tooltip', { total, app, webview, processes }, `Total: ${total} (App: ${app}, WebView: ${webview} across ${processes})`);
     } catch { /* ignore transient sampling error */ } finally {
       ramBusy = false;
     }
@@ -3739,7 +4047,7 @@
       if (el) {
         show(el, false);
         el.textContent = '';
-        el.title = "CaelBit's own memory usage";
+        el.title = tStr('caelbit.dialog.ram_default_title', null, "CaelBit's own memory usage");
       }
       if (sep) show(sep, false);
       return;
@@ -3769,7 +4077,11 @@
         backdrop_blur: !!S.appearance.backdrop_blur,
       });
       applyAppearance(sync);
-      const msg = `Theme: ${THEME_LABELS[next]} (${sync.resolved_theme === 'dark' ? 'Dark' : 'Light'})`;
+      const msg = tStr(
+        'caelbit.dialog.status_theme_changed',
+        { mode: themeLabel(next), resolved: themeLabel(sync.resolved_theme === 'dark' ? 'dark' : 'light') },
+        `Theme: ${themeLabel(next)} (${themeLabel(sync.resolved_theme === 'dark' ? 'dark' : 'light')})`,
+      );
       announce(msg);
       toast(msg, 'info', 2500);
     } catch (e) { fail(e); }
@@ -3788,6 +4100,81 @@
     tableRefreshTimer = setInterval(() => { if (S.tab === 'table' && !document.hidden) refreshTableValues(); }, ms);
   }
 
+  let activePrefsState = null;
+  let i18nSeq = 0;
+
+  function sortPrefsCategories(categories) {
+    const locale = window.CaelI18n?.getLocale?.() || 'en-US';
+    let collator = null;
+    if (typeof Intl !== 'undefined' && typeof Intl.Collator === 'function') {
+      try {
+        collator = new Intl.Collator(locale, { sensitivity: 'base', numeric: true });
+      } catch { collator = null; }
+    }
+    return categories.slice().sort((a, b) => {
+      const la = String(a.label || a.id);
+      const lb = String(b.label || b.id);
+      return collator ? collator.compare(la, lb) : la.localeCompare(lb);
+    });
+  }
+
+  function refreshLocalizedChrome() {
+    const i18n = window.CaelI18n;
+    if (i18n && typeof i18n.getLocale === 'function') {
+      document.documentElement.lang = i18n.getLocale();
+      document.documentElement.dir = i18n.getDir();
+      i18n.applyDom(document);
+    }
+    renderToolbar();
+    renderProc();
+    const scanVtype = $('#scan-vtype');
+    if (scanVtype) fillVtypeSelect(scanVtype, scanVtype.value || S.scanVt || 'u32');
+    const ptrVtype = $('#ptr-vtype');
+    if (ptrVtype) fillVtypeSelect(ptrVtype, ptrVtype.value || S.ptrVt || 'u32');
+    renderScanTypes();
+    fillMemModeSelect();
+    updateScanUi(!!(S.job && S.job.running && S.job.kind === 'scan'));
+    renderResults();
+    renderTable();
+    refreshTableValues();
+    renderPointers({ rows: S.ptrRows, total: S.ptr.total, target: S.ptrTarget, value_type: S.ptrVt });
+    S.mem.layout = '';
+    S.mem.insp = null;
+    memRender();
+    renderExts();
+    showUnseen();
+    syncDocumentTitle();
+    const stEl = $('#status-text');
+    if (stEl && !stEl.dataset.custom) {
+      stEl.textContent = tStr('common.status.ready', null, 'Ready');
+    }
+    const ramEl = $('#status-ram');
+    if (ramEl && !S.showRamMetrics) {
+      ramEl.title = tStr('caelbit.dialog.ram_default_title', null, "CaelBit's own memory usage");
+    }
+    if (S.showRamMetrics) sampleRamOnce();
+  }
+
+  function applyLanguagePayload(payload, opts = {}) {
+    if (!payload || typeof payload !== 'object') return;
+    const prefsSnapshot = activePrefsState ? activePrefsState.snapshot() : null;
+    if (window.CaelI18n && typeof window.CaelI18n.init === 'function') {
+      window.CaelI18n.init(payload);
+    }
+    refreshLocalizedChrome();
+    if (activePrefsState && prefsSnapshot) {
+      let statusMsg = '';
+      if (opts.announceReloaded) {
+        statusMsg = tStr('common.prefs.language.reloaded', null, 'Locales reloaded.');
+      } else if (opts.announceChanged) {
+        const chosen = prefsSnapshot.chosenLanguageLabel || payload.active_locale || '';
+        statusMsg = tStr('common.prefs.language.changed', { language: chosen }, `Language updated to ${chosen}.`);
+      }
+      activePrefsState.rebuild(prefsSnapshot, statusMsg, opts.focusLanguageSelect ? 'pref-language-select' : prefsSnapshot.focusId);
+      if (statusMsg) announce(statusMsg);
+    }
+  }
+
   async function openSettings(initialCat = 'appearance') {
     let st, claude;
     try {
@@ -3795,221 +4182,413 @@
       st = await invoke('settings_get');
       claude = await invoke('claude_get');
     } catch (e) {
-      showErrorDialog("Couldn't open Preferences", "CaelBit couldn't load your current settings.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.prefs.open_err_title', null, "Couldn't open Preferences"),
+        tStr('caelbit.prefs.open_err_msg', null, "CaelBit couldn't load your current settings."),
+        errText(e),
+      );
       return;
     }
-    const a = h('input', { id: 'set-ask-attach', type: 'checkbox', checked: st.ask_attach_on_open });
-    const b = h('input', { id: 'set-ask-open', type: 'checkbox', checked: st.ask_open_on_attach });
-    let forget = false;
-    const note = h('span', { text: st.remembered ? `CaelBit remembers the last table for ${plural(st.remembered, 'game', 'games')}.` : 'No tables remembered yet.' });
-    const forgetBtn = h('button', { id: 'set-forget-tables', type: 'button', class: 'btn small', text: 'Forget them', disabled: !st.remembered });
-    forgetBtn.addEventListener('click', () => {
-      forget = true;
-      forgetBtn.disabled = true;
-      note.textContent = 'They will be forgotten when you click Save.';
-    });
-    // speeds: a list of sensible choices each; the one nearest to the saved setting is shown
-    const speedSelect = (id, choices, current) => {
-      const nearest = choices.reduce((best, c) => (Math.abs(c[0] - current) < Math.abs(best[0] - current) ? c : best));
-      return h('select', { id, value: String(nearest[0]) }, choices.map(([ms, label]) => h('option', { value: String(ms), text: label })));
+
+    const state = {
+      st,
+      claude,
+      activeCat: initialCat,
+      askAttach: !!st.ask_attach_on_open,
+      askOpen: !!st.ask_open_on_attach,
+      forget: false,
+      freezeMs: String(FREEZE_SPEED_DEFS.reduce((best, c) => (Math.abs(c[0] - st.freeze_ms) < Math.abs(best[0] - st.freeze_ms) ? c : best))[0]),
+      refreshMs: String(REFRESH_SPEED_DEFS.reduce((best, c) => (Math.abs(c[0] - st.refresh_ms) < Math.abs(best[0] - st.refresh_ms) ? c : best))[0]),
+      extOnOpen: EXT_ON_OPEN_DEFS.some(([k]) => k === st.extensions_on_open) ? st.extensions_on_open : 'ask',
+      themeMode: THEME_CYCLE.includes(st.theme_mode) ? st.theme_mode : 'system',
+      colorTheme: orderedThemeList().some(t => t.id === sanitizeColorTheme(st.color_theme)) ? sanitizeColorTheme(st.color_theme) : 'default',
+      boostContrast: st.boost_contrast ? 'on' : 'off',
+      backdropBlur: st.backdrop_blur ? 'on' : 'off',
+      gpuAccel: st.gpu_acceleration ? 'on' : 'off',
+      ramMetrics: st.show_ram_metrics ? 'on' : 'off',
+      colsReset: false,
+      focusId: '',
+      chosenLanguageLabel: '',
     };
-    const freezeSpeed = speedSelect('set-freeze-speed', FREEZE_SPEEDS, st.freeze_ms);
-    const refreshSpeed = speedSelect('set-refresh-speed', REFRESH_SPEEDS, st.refresh_ms);
-    // what happens to the extensions a table comes with when the table is opened
-    const extOnOpen = h('select', { id: 'set-ext-open', value: EXT_ON_OPEN.some(([k]) => k === st.extensions_on_open) ? st.extensions_on_open : 'ask' },
-      EXT_ON_OPEN.map(([k, label]) => h('option', { value: k, text: label })));
-    let selectedThemeMode = THEME_CYCLE.includes(st.theme_mode) ? st.theme_mode : 'system';
-    const themeModeBtns = THEME_MODES.map(([k, label]) => {
-      const shortLabel = k === 'system' ? 'System' : label;
-      const btn = h('button', {
+
+    const modalRef = { box: null, foot: null };
+    let currentControls = null;
+
+    const snapshot = () => {
+      const active = document.activeElement;
+      const focusId = active && modalRef.box && modalRef.box.contains(active) && active.id ? active.id : state.focusId;
+      const langSel = modalRef.box ? $('#pref-language-select', modalRef.box) : null;
+      const chosenLanguageLabel = langSel && langSel.selectedIndex >= 0 && langSel.options[langSel.selectedIndex]
+        ? langSel.options[langSel.selectedIndex].textContent
+        : state.chosenLanguageLabel;
+      if (!currentControls) return { ...state, focusId, chosenLanguageLabel };
+      return {
+        ...state,
+        askAttach: currentControls.a.checked,
+        askOpen: currentControls.b.checked,
+        freezeMs: currentControls.freezeSpeed.value,
+        refreshMs: currentControls.refreshSpeed.value,
+        extOnOpen: currentControls.extOnOpen.value,
+        themeMode: currentControls.getThemeMode(),
+        colorTheme: currentControls.colorTheme.value,
+        boostContrast: currentControls.boostContrast.value,
+        backdropBlur: currentControls.backdropBlur.value,
+        gpuAccel: currentControls.gpuAccel.value,
+        ramMetrics: currentControls.ramMetrics.value,
+        focusId,
+        chosenLanguageLabel,
+      };
+    };
+
+    const buildPrefsContent = (snap, statusMsg = '', restoreFocusId = '') => {
+      Object.assign(state, snap);
+      const a = h('input', { id: 'set-ask-attach', type: 'checkbox', checked: state.askAttach });
+      const b = h('input', { id: 'set-ask-open', type: 'checkbox', checked: state.askOpen });
+      const note = h('span', {
+        text: state.forget
+          ? tStr('caelbit.prefs.forget_done', null, 'They will be forgotten when you click Save.')
+          : state.st.remembered
+            ? tStr('caelbit.prefs.remembered_count', { games: tCount('caelbit.count.games', state.st.remembered) }, `CaelBit remembers the last table for ${tCount('caelbit.count.games', state.st.remembered)}.`)
+            : tStr('caelbit.prefs.remembered_none', null, 'No tables remembered yet.'),
+      });
+      const forgetBtn = h('button', {
+        id: 'set-forget-tables',
         type: 'button',
-        class: 'prefs-seg-btn',
-        'data-theme-mode': k,
-        'aria-pressed': String(k === selectedThemeMode),
-        text: shortLabel,
+        class: 'btn small',
+        text: tStr('caelbit.prefs.forget_btn', null, 'Forget them'),
+        disabled: !state.st.remembered || state.forget,
       });
-      btn.addEventListener('click', () => {
-        selectedThemeMode = k;
-        themeModeBtns.forEach(b => { b.setAttribute('aria-pressed', String(b.dataset.themeMode === k)); });
+      forgetBtn.addEventListener('click', () => {
+        state.forget = true;
+        forgetBtn.disabled = true;
+        note.textContent = tStr('caelbit.prefs.forget_done', null, 'They will be forgotten when you click Save.');
       });
-      return btn;
-    });
-    const themeModeGroup = h('div', { id: 'set-theme-mode', class: 'prefs-seg', role: 'group', 'aria-label': 'Theme mode' }, themeModeBtns);
-    const themes = themeList();
-    const curTheme = sanitizeColorTheme(st.color_theme);
-    const selectedTheme = themes.some(t => t.id === curTheme) ? curTheme : 'default';
-    const colorTheme = h('select', { id: 'set-color-theme', value: selectedTheme },
-      themes.map(t => h('option', { value: t.id, text: t.is_user ? `${t.name} (Custom)` : t.name })));
-    const boostContrast = h('select', { id: 'set-boost-contrast', value: st.boost_contrast ? 'on' : 'off' },
-      OFF_ON_CHOICES.map(([k, label]) => h('option', { value: k, text: label })));
-    const backdropBlur = h('select', { id: 'set-backdrop-blur', value: st.backdrop_blur ? 'on' : 'off' },
-      OFF_ON_CHOICES.map(([k, label]) => h('option', { value: k, text: label })));
-    const gpuAccel = h('select', { id: 'set-gpu-accel', value: st.gpu_acceleration ? 'on' : 'off' },
-      OFF_ON_CHOICES.map(([k, label]) => h('option', { value: k, text: label })));
-    const ramMetrics = h('select', { id: 'set-ram-metrics', value: st.show_ram_metrics ? 'on' : 'off' },
-      OFF_ON_CHOICES.map(([k, label]) => h('option', { value: k, text: label })));
-    const resetColsBtn = h('button', {
-      id: 'set-reset-cols',
-      type: 'button',
-      class: 'btn small',
-      text: 'Reset table columns to default',
-      disabled: usualColumns(),
-    });
-    const resetColsNote = h('span', {
-      class: 'muted small',
-      text: usualColumns() ? 'The table is already using its default columns, order and widths.' : 'Restore Freeze, Name, Type, Value and Notes in their default order and widths.',
-    });
-    resetColsBtn.addEventListener('click', () => {
-      S.cols.shown = new Set(USUAL_COLS);
-      S.cols.order = COLS.map(c => c.key);
-      S.cols.widths = {};
-      columnsChanged();
-      resetColsBtn.disabled = true;
-      resetColsNote.textContent = 'Table columns restored to default.';
-      announce('Table columns restored to default.');
-    });
-
-    const panes = [
-      {
-        id: 'appearance',
-        label: 'Appearance',
-        el: h('div', { class: 'prefs-pane', 'data-pane': 'appearance' },
-          h('h4', { class: 'prefs-pane-title', text: 'Appearance' }),
-          h('div', { class: 'settings-appearance' },
-            h('div', { class: 'field' }, h('span', { text: 'Theme mode' }), themeModeGroup),
-            h('label', { class: 'field' }, h('span', { text: 'Color theme' }), colorTheme),
-            h('label', { class: 'field' }, h('span', { text: 'Boost UI contrast' }), boostContrast)),
-          h('p', { class: 'muted small', text: 'Switch quickly between System, Light and Dark with Ctrl+Shift+T, or pick any theme with Ctrl+K.' }),
-          h('p', { class: 'muted small', text: 'Custom themes (*.css with /* @name: ... */) and custom.css can be placed in CaelBit\'s config folder (max 2 MB each).' })),
-      },
-      {
-        id: 'table',
-        label: 'Table & Extensions',
-        el: h('div', { class: 'prefs-pane', 'data-pane': 'table' },
-          h('h4', { class: 'prefs-pane-title', text: 'Table & Extensions' }),
-          h('div', { class: 'settings-ext' },
-            h('label', { class: 'field' }, h('span', { text: 'When you open a table that comes with extensions' }), extOnOpen),
-            h('p', { class: 'muted small', text: 'Extensions are small scripts that add buttons, switches and hotkeys for one game. They can read and change the memory of the program you attach to, so let CaelBit turn them on by itself only if you trust where your tables come from. Either way, you can turn each one on or off in the Extensions tab, and CaelBit remembers for each table which ones you had on.' })),
-          h('div', { class: 'prefs-section' },
-            h('b', { text: 'Table columns' }),
-            h('div', { class: 'prefs-section-row' }, resetColsBtn),
-            resetColsNote)),
-      },
-      {
-        id: 'behavior',
-        label: 'Behavior',
-        el: h('div', { class: 'prefs-pane', 'data-pane': 'behavior' },
-          h('h4', { class: 'prefs-pane-title', text: 'Behavior' }),
-          h('label', { class: 'check top' }, a, h('span', {},
-            h('b', { text: 'After you open a table, offer to attach to its game' }),
-            h('span', { class: 'muted small block', text: "Only if the game is already running. CaelBit asks first; it doesn't attach by itself." }))),
-          h('label', { class: 'check top' }, b, h('span', {},
-            h('b', { text: 'After you attach to a game, offer to open the last table you used with it' }),
-            h('span', { class: 'muted small block', text: 'CaelBit remembers the table you last opened or saved for each game.' }))),
-          h('p', { class: 'muted small', text: 'Nothing happens when CaelBit starts or when a game starts. These only run right after you open a table or attach to a game yourself.' })),
-      },
-      {
-        id: 'performance',
-        label: 'Performance',
-        el: h('div', { class: 'prefs-pane', 'data-pane': 'performance' },
-          h('h4', { class: 'prefs-pane-title', text: 'Performance' }),
-          h('label', { class: 'field' }, h('span', { text: 'WebView hardware acceleration (GPU)' }), gpuAccel),
-          h('p', { class: 'muted small', text: 'Off by default for lower memory usage. Changes take effect the next time you restart CaelBit.' }),
-          h('label', { class: 'field' }, h('span', { text: 'Show RAM usage in status bar' }), ramMetrics),
-          h('p', { class: 'muted small', text: 'Off by default. When turned off, CaelBit does zero background memory polling.' }),
-          h('label', { class: 'field' }, h('span', { text: 'Modal backdrop blur' }), backdropBlur),
-          h('p', { class: 'muted small', text: 'Off by default to keep software rendering fast and memory usage low.' }),
-          h('div', { class: 'settings-speeds' },
-            h('label', { class: 'field' }, h('span', { text: 'Put frozen values back' }), freezeSpeed),
-            h('label', { class: 'field' }, h('span', { text: "Read the table's values again" }), refreshSpeed),
-            h('p', { class: 'muted small', text: 'A game can act on a changed value in the moment before CaelBit puts it back. Putting frozen values back more often makes that moment shorter. The second choice only changes how often the Value column is brought up to date.' }))),
-      },
-      {
-        id: 'security',
-        label: 'Security',
-        el: h('div', { class: 'prefs-pane', 'data-pane': 'security' },
-          h('h4', { class: 'prefs-pane-title', text: 'Security' }),
-          h('div', { class: 'settings-row' }, note, forgetBtn),
-          h('p', { class: 'muted small', text: 'CaelBit is offline-first with zero telemetry, uses GPU-off software rendering, and runs its WebView in an ephemeral/incognito profile that is cleaned up on exit.' }),
-          claudeSection(claude)),
-      },
-    ];
-
-    const navBtns = panes.map(p => h('button', {
-      type: 'button',
-      class: 'prefs-cat',
-      'data-cat': p.id,
-      text: p.label,
-    }));
-
-    const selectCat = (id, focusBtn = false) => {
-      const target = panes.some(p => p.id === id) ? id : panes[0].id;
-      panes.forEach((p, i) => {
-        const active = p.id === target;
-        show(p.el, active);
-        if (active) navBtns[i].setAttribute('aria-current', 'page');
-        else navBtns[i].removeAttribute('aria-current');
-        if (active && focusBtn) navBtns[i].focus();
+      const speedSelect = (id, choices, currentVal) => h(
+        'select',
+        { id, value: String(currentVal) },
+        choices.map(([ms, label]) => h('option', { value: String(ms), text: label })),
+      );
+      const freezeSpeed = speedSelect('set-freeze-speed', freezeSpeeds(), state.freezeMs);
+      const refreshSpeed = speedSelect('set-refresh-speed', refreshSpeeds(), state.refreshMs);
+      const extOnOpen = h(
+        'select',
+        { id: 'set-ext-open', value: state.extOnOpen },
+        extOnOpenChoices().map(([k, label]) => h('option', { value: k, text: label })),
+      );
+      let selectedThemeMode = state.themeMode;
+      const themeModeBtns = themeModes().map(([k]) => {
+        const btn = h('button', {
+          type: 'button',
+          class: 'prefs-seg-btn',
+          'data-theme-mode': k,
+          'aria-pressed': String(k === selectedThemeMode),
+          text: themeLabel(k),
+        });
+        btn.addEventListener('click', () => {
+          selectedThemeMode = k;
+          state.themeMode = k;
+          themeModeBtns.forEach(tb => { tb.setAttribute('aria-pressed', String(tb.dataset.themeMode === k)); });
+        });
+        return btn;
       });
+      const themeModeGroup = h('div', { id: 'set-theme-mode', class: 'prefs-seg', role: 'group', 'aria-label': tStr('caelbit.a11y.theme_mode', null, 'Theme mode') }, themeModeBtns);
+      const orderedThemes = orderedThemeList();
+      const selectedTheme = orderedThemes.some(t => t.id === state.colorTheme) ? state.colorTheme : 'default';
+      const colorTheme = h(
+        'select',
+        { id: 'set-color-theme', value: selectedTheme },
+        orderedThemes.map(t => h('option', { value: t.id, text: themeOptionLabel(t) })),
+      );
+      const offOn = offOnChoices();
+      const boostContrast = h('select', { id: 'set-boost-contrast', value: state.boostContrast }, offOn.map(([k, label]) => h('option', { value: k, text: label })));
+      const backdropBlur = h('select', { id: 'set-backdrop-blur', value: state.backdropBlur }, offOn.map(([k, label]) => h('option', { value: k, text: label })));
+      const gpuAccel = h('select', { id: 'set-gpu-accel', value: state.gpuAccel }, offOn.map(([k, label]) => h('option', { value: k, text: label })));
+      const ramMetrics = h('select', { id: 'set-ram-metrics', value: state.ramMetrics }, offOn.map(([k, label]) => h('option', { value: k, text: label })));
+      const resetColsBtn = h('button', {
+        id: 'set-reset-cols',
+        type: 'button',
+        class: 'btn small',
+        text: tStr('caelbit.prefs.reset_cols', null, 'Reset table columns to default'),
+        disabled: usualColumns(),
+      });
+      const resetColsNote = h('span', {
+        class: 'muted small',
+        text: state.colsReset
+          ? tStr('caelbit.prefs.reset_cols_done', null, 'Table columns restored to default.')
+          : usualColumns()
+            ? tStr('caelbit.prefs.reset_cols_default', null, 'The table is already using its default columns, order, and widths.')
+            : tStr('caelbit.prefs.reset_cols_hint', null, 'Restore Freeze, Name, Type, Value, and Notes in their default order and widths.'),
+      });
+      resetColsBtn.addEventListener('click', () => {
+        S.cols.shown = new Set(USUAL_COLS);
+        S.cols.order = COLS.map(c => c.key);
+        S.cols.widths = {};
+        columnsChanged();
+        state.colsReset = true;
+        resetColsBtn.disabled = true;
+        const doneMsg = tStr('caelbit.prefs.reset_cols_done', null, 'Table columns restored to default.');
+        resetColsNote.textContent = doneMsg;
+        announce(doneMsg);
+      });
+
+      currentControls = {
+        a,
+        b,
+        freezeSpeed,
+        refreshSpeed,
+        extOnOpen,
+        getThemeMode: () => selectedThemeMode,
+        colorTheme,
+        boostContrast,
+        backdropBlur,
+        gpuAccel,
+        ramMetrics,
+      };
+
+      const categories = [
+        {
+          id: 'appearance',
+          label: tStr('caelbit.prefs.cat_appearance', null, 'Appearance'),
+          el: h('div', { class: 'prefs-pane', 'data-pane': 'appearance' },
+            h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_appearance', null, 'Appearance') }),
+            h('div', { class: 'settings-appearance' },
+              h('div', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.theme_mode', null, 'Theme mode') }), themeModeGroup),
+              h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.color_theme', null, 'Color theme') }), colorTheme),
+              h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.boost_contrast', null, 'Boost UI contrast') }), boostContrast)),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_keys', null, 'Switch quickly between System, Light, and Dark with Ctrl+Shift+T, or pick any theme with Ctrl+K.') }),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_custom', null, "Custom themes (*.css with /* @name: ... */) and custom.css can be placed in CaelBit's config folder (max 2 MB each).") })),
+        },
+        {
+          id: 'table',
+          label: tStr('caelbit.prefs.cat_table', null, 'Table & Extensions'),
+          el: h('div', { class: 'prefs-pane', 'data-pane': 'table' },
+            h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_table', null, 'Table & Extensions') }),
+            h('div', { class: 'settings-ext' },
+              h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.ext_on_open_label', null, 'When you open a table that comes with extensions') }), extOnOpen),
+              h('p', { class: 'muted small', text: tStr('caelbit.prefs.ext_on_open_desc', null, 'Extensions are small scripts that add buttons, switches, and hotkeys for one game. Only let CaelBit enable them automatically if you trust where your tables come from.') })),
+            h('div', { class: 'prefs-section' },
+              h('b', { text: tStr('caelbit.prefs.table_columns', null, 'Table columns') }),
+              h('div', { class: 'prefs-section-row' }, resetColsBtn),
+              resetColsNote)),
+        },
+        {
+          id: 'behavior',
+          label: tStr('caelbit.prefs.cat_behavior', null, 'Behavior'),
+          el: h('div', { class: 'prefs-pane', 'data-pane': 'behavior' },
+            h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_behavior', null, 'Behavior') }),
+            h('label', { class: 'check top' }, a, h('span', {},
+              h('b', { text: tStr('caelbit.prefs.ask_attach_title', null, 'After you open a table, offer to attach to its game') }),
+              h('span', { class: 'muted small block', text: tStr('caelbit.prefs.ask_attach_desc', null, 'Only if the game is already running. CaelBit asks first; it does not attach by itself.') }))),
+            h('label', { class: 'check top' }, b, h('span', {},
+              h('b', { text: tStr('caelbit.prefs.ask_open_title', null, 'After you attach to a game, offer to open the last table you used with it') }),
+              h('span', { class: 'muted small block', text: tStr('caelbit.prefs.ask_open_desc', null, 'CaelBit remembers the table you last opened or saved for each game.') }))),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.behavior_note', null, 'Nothing happens when CaelBit starts or when a game starts. These only run right after you open a table or attach to a game yourself.') })),
+        },
+        {
+          id: 'performance',
+          label: tStr('caelbit.prefs.cat_performance', null, 'Performance'),
+          el: h('div', { class: 'prefs-pane', 'data-pane': 'performance' },
+            h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_performance', null, 'Performance') }),
+            h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.gpu_label', null, 'WebView hardware acceleration (GPU)') }), gpuAccel),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.gpu_desc', null, 'Off by default for lower memory usage. Changes take effect the next time you restart CaelBit.') }),
+            h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.ram_label', null, 'Show RAM usage in status bar') }), ramMetrics),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.ram_desc', null, 'Off by default. When turned off, CaelBit does zero background memory polling.') }),
+            h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.blur_label', null, 'Modal backdrop blur') }), backdropBlur),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.blur_desc', null, 'Off by default to keep software rendering fast and memory usage low.') }),
+            h('div', { class: 'settings-speeds' },
+              h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.freeze_speed_label', null, 'Put frozen values back') }), freezeSpeed),
+              h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.refresh_speed_label', null, "Read the table's values again") }), refreshSpeed),
+              h('p', { class: 'muted small', text: tStr('caelbit.prefs.speeds_desc', null, 'Rewriting frozen values more often shortens the window before a game sees a changed value. The second setting only controls how often the Value column refreshes.') }))),
+        },
+        {
+          id: 'security',
+          label: tStr('caelbit.prefs.cat_security', null, 'Security'),
+          el: h('div', { class: 'prefs-pane', 'data-pane': 'security' },
+            h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_security', null, 'Security') }),
+            h('div', { class: 'settings-row' }, note, forgetBtn),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.security_desc', null, 'CaelBit is offline-first with zero telemetry, uses GPU-off software rendering, and runs its WebView in an ephemeral/incognito profile cleaned up on exit.') }),
+            claudeSection(state.claude, next => { state.claude = next; })),
+        },
+      ];
+
+      if (window.CaelUI && typeof window.CaelUI.buildLanguagePrefsCategory === 'function') {
+        const i18nPayload = window.CaelI18n?.getPayload?.() || {};
+        const langCat = window.CaelUI.buildLanguagePrefsCategory({
+          configLanguage: i18nPayload.config_language,
+          activeLocale: i18nPayload.active_locale,
+          systemLocale: i18nPayload.system_locale,
+          availableLocales: i18nPayload.available_locales,
+          localesDirDisplay: i18nPayload.locales_dir_display,
+          sharedLocalesDirDisplay: i18nPayload.shared_locales_dir_display,
+          loadWarnings: i18nPayload.load_warnings,
+          onChange: async (language) => {
+            const seq = ++i18nSeq;
+            try {
+              const next = await invoke('i18n_set_language', { language });
+              if (seq !== i18nSeq) return;
+              applyLanguagePayload(next, { focusLanguageSelect: true, announceChanged: true });
+            } catch (e) { fail(e); }
+          },
+          onReload: async () => {
+            const seq = ++i18nSeq;
+            try {
+              const next = await invoke('i18n_reload');
+              if (seq !== i18nSeq) return;
+              applyLanguagePayload(next, { focusLanguageSelect: true, announceReloaded: true });
+            } catch (e) { fail(e); }
+          },
+          onOpenFolder: async () => {
+            try { await invoke('i18n_open_folder'); } catch (e) { fail(e); }
+          },
+          onExportTemplate: async () => {
+            try {
+              const savedName = await invoke('i18n_export_template', { mode: 'english' });
+              if (savedName) {
+                const safeName = neutralizeBidi(savedName);
+                toast(tStr('caelbit.dialog.saved_to', { path: safeName }, `Saved to ${safeName}`), 'ok');
+              }
+            } catch (e) { fail(e); }
+          },
+          onExportCurrent: async () => {
+            try {
+              const savedName = await invoke('i18n_export_template', { mode: 'current' });
+              if (savedName) {
+                const safeName = neutralizeBidi(savedName);
+                toast(tStr('caelbit.dialog.saved_to', { path: safeName }, `Saved to ${safeName}`), 'ok');
+              }
+            } catch (e) { fail(e); }
+          },
+        });
+        const langPane = h('div', { class: 'prefs-pane', 'data-pane': 'language' });
+        langCat.render(langPane);
+        if (statusMsg) {
+          const statusEl = $('#pref-language-status', langPane);
+          if (statusEl) statusEl.textContent = statusMsg;
+        }
+        categories.push({ id: langCat.id, icon: langCat.icon, label: langCat.label, el: langPane });
+      }
+
+      const panes = sortPrefsCategories(categories);
+      const navBtns = panes.map(p => {
+        const iconSvg = typeof p.icon === 'string' && window.CaelUI?.ICONS && Object.hasOwn(window.CaelUI.ICONS, p.icon)
+          ? window.CaelUI.ICONS[p.icon]
+          : '';
+        const iconSpan = iconSvg ? h('span', { class: 'prefs-nav-icon', 'aria-hidden': 'true' }) : null;
+        if (iconSpan) iconSpan.innerHTML = iconSvg;
+        const labelSpan = h('span', { class: 'prefs-nav-label', text: p.label });
+        return h('button', {
+          type: 'button',
+          class: 'prefs-cat',
+          'data-cat': p.id,
+        }, iconSpan, labelSpan);
+      });
+
+      const selectCat = (id, focusBtn = false) => {
+        const target = panes.some(p => p.id === id) ? id : panes[0].id;
+        state.activeCat = target;
+        panes.forEach((p, i) => {
+          const active = p.id === target;
+          show(p.el, active);
+          if (active) navBtns[i].setAttribute('aria-current', 'page');
+          else navBtns[i].removeAttribute('aria-current');
+          if (active && focusBtn) navBtns[i].focus();
+        });
+      };
+
+      navBtns.forEach((btn, idx) => {
+        btn.addEventListener('click', () => selectCat(panes[idx].id));
+        btn.addEventListener('keydown', e => {
+          const isRtl = document.documentElement.dir === 'rtl';
+          let next = -1;
+          if (e.key === 'ArrowDown' || (e.key === (isRtl ? 'ArrowLeft' : 'ArrowRight'))) next = (idx + 1) % navBtns.length;
+          else if (e.key === 'ArrowUp' || (e.key === (isRtl ? 'ArrowRight' : 'ArrowLeft'))) next = (idx - 1 + navBtns.length) % navBtns.length;
+          else if (e.key === 'Home') next = 0;
+          else if (e.key === 'End') next = navBtns.length - 1;
+          if (next >= 0) {
+            e.preventDefault();
+            selectCat(panes[next].id, true);
+          }
+        });
+      });
+
+      selectCat(state.activeCat);
+
+      const layout = h('div', { class: 'prefs-layout' },
+        h('nav', { class: 'prefs-nav', 'aria-label': tStr('caelbit.a11y.prefs_categories', null, 'Preferences categories') }, navBtns),
+        h('div', { class: 'prefs-content' }, panes.map(p => p.el)));
+
+      if (restoreFocusId) {
+        requestAnimationFrame(() => {
+          const target = modalRef.box ? modalRef.box.querySelector(`#${CSS.escape(restoreFocusId)}`) : null;
+          if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
+        });
+      }
+      return layout;
     };
 
-    navBtns.forEach((btn, idx) => {
-      btn.addEventListener('click', () => selectCat(panes[idx].id));
-      btn.addEventListener('keydown', e => {
-        let next = -1;
-        if (e.key === 'ArrowDown' || e.key === 'ArrowRight') next = (idx + 1) % navBtns.length;
-        else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') next = (idx - 1 + navBtns.length) % navBtns.length;
-        else if (e.key === 'Home') next = 0;
-        else if (e.key === 'End') next = navBtns.length - 1;
-        if (next >= 0) {
-          e.preventDefault();
-          selectCat(panes[next].id, true);
-        }
-      });
-    });
-
-    selectCat(initialCat);
-
-    const layout = h('div', { class: 'prefs-layout' },
-      h('nav', { class: 'prefs-nav', 'aria-label': 'Preferences categories' }, navBtns),
-      h('div', { class: 'prefs-content' }, panes.map(p => p.el)));
-
-    openModal({
-      title: 'Preferences',
+    const initialLayout = buildPrefsContent(state);
+    const modal = openModal({
+      title: tStr('common.prefs.title', null, 'Preferences'),
       wide: true,
       className: 'prefs-modal',
-      body: layout,
+      body: initialLayout,
+      onClose: () => {
+        activePrefsState = null;
+        currentControls = null;
+      },
       buttons: [
-        { label: 'Cancel' },
+        { label: tStr('common.dialog.cancel', null, 'Cancel') },
         {
-          label: 'Save', kind: 'primary', onClick: async () => {
-            await invoke('settings_set', { ask_attach_on_open: a.checked, ask_open_on_attach: b.checked, forget_tables: forget });
-            await invoke('settings_set_extensions_on_open', { choice: extOnOpen.value });
-            const refresh_ms = Number(refreshSpeed.value);
-            await invoke('settings_set_speeds', { freeze_ms: Number(freezeSpeed.value), refresh_ms });
-            const nextGpu = gpuAccel.value === 'on';
-            const nextRam = ramMetrics.value === 'on';
-            const gpuChanged = nextGpu !== !!st.gpu_acceleration;
+          label: tStr('common.dialog.save', null, 'Save'), kind: 'primary', onClick: async () => {
+            const snap = snapshot();
+            await invoke('settings_set', { ask_attach_on_open: snap.askAttach, ask_open_on_attach: snap.askOpen, forget_tables: snap.forget });
+            await invoke('settings_set_extensions_on_open', { choice: snap.extOnOpen });
+            const refresh_ms = Number(snap.refreshMs);
+            await invoke('settings_set_speeds', { freeze_ms: Number(snap.freezeMs), refresh_ms });
+            const nextGpu = snap.gpuAccel === 'on';
+            const nextRam = snap.ramMetrics === 'on';
+            const gpuChanged = nextGpu !== !!state.st.gpu_acceleration;
             await invoke('settings_set_performance', { gpu_acceleration: nextGpu, show_ram_metrics: nextRam });
             S.gpuAcceleration = nextGpu;
             startRamMetrics(nextRam);
             const sync = await invoke('settings_set_appearance', {
-              theme_mode: selectedThemeMode,
-              color_theme: colorTheme.value,
-              boost_contrast: boostContrast.value === 'on',
-              backdrop_blur: backdropBlur.value === 'on',
+              theme_mode: snap.themeMode,
+              color_theme: snap.colorTheme,
+              boost_contrast: snap.boostContrast === 'on',
+              backdrop_blur: snap.backdropBlur === 'on',
             });
             applyAppearance(sync);
             startTableRefresh(refresh_ms);
             const msg = gpuChanged
-              ? 'Preferences saved. GPU acceleration change takes effect on next restart.'
-              : 'Preferences saved.';
+              ? tStr('caelbit.prefs.saved_gpu_restart', null, 'Preferences saved. GPU acceleration change takes effect on next restart.')
+              : tStr('caelbit.prefs.saved', null, 'Preferences saved.');
             announce(msg);
             toast(msg, 'ok', gpuChanged ? 4500 : 2000);
           },
         },
       ],
     });
+    modalRef.box = modal.box;
+    modalRef.foot = modal.foot;
+    activePrefsState = {
+      snapshot,
+      rebuild: (snap, statusMsg, focusId) => {
+        if (!modalRef.box) return;
+        const bodyEl = $('.modal-body', modalRef.box);
+        if (bodyEl) bodyEl.replaceChildren(buildPrefsContent(snap, statusMsg, focusId));
+        const titleSpan = $('h3 span', modalRef.box);
+        if (titleSpan) titleSpan.textContent = tStr('common.prefs.title', null, 'Preferences');
+        const closeBtn = $('.modal-close', modalRef.box);
+        if (closeBtn) {
+          const closeLabel = tStr('common.a11y.close_preferences', null, 'Close preferences');
+          closeBtn.setAttribute('aria-label', closeLabel);
+          closeBtn.title = `${closeLabel} (Esc)`;
+        }
+        const footBtns = $$('button', modalRef.foot);
+        if (footBtns[0]) footBtns[0].textContent = tStr('common.dialog.cancel', null, 'Cancel');
+        if (footBtns[1]) footBtns[1].textContent = tStr('common.dialog.save', null, 'Save');
+      },
+    };
   }
 
   const UPDATE_UI_COOLDOWN_MAX_SECS = 30;
@@ -4032,14 +4611,14 @@
     if (updateCheckInFlight) {
       stopUpdateCooldownTimer();
       checkBtn.disabled = true;
-      checkBtn.textContent = 'Checking…';
+      checkBtn.textContent = tStr('common.about.checking', null, 'Checking…');
       return;
     }
     const remMs = updateCooldownUntil - Date.now();
     if (remMs > 0) {
       const remSecs = Math.ceil(remMs / 1000);
       checkBtn.disabled = true;
-      checkBtn.textContent = `Checked (wait ${remSecs}s)`;
+      checkBtn.textContent = tStr('common.about.checked_wait', { seconds: fmtInt(remSecs) }, `Checked (wait ${remSecs}s)`);
       if (!updateCooldownTimer) {
         updateCooldownTimer = setInterval(() => {
           if (!activeAboutHandles) {
@@ -4053,14 +4632,14 @@
     }
     stopUpdateCooldownTimer();
     checkBtn.disabled = false;
-    checkBtn.textContent = 'Check for Updates…';
+    checkBtn.textContent = tStr('common.about.check_updates', null, 'Check for Updates…');
   }
 
   function renderAboutUpdateResult(res) {
     if (!activeAboutHandles || !res) return;
     const { updateStatus, updateMsg, viewReleaseBtn, setReleaseUrl } = activeAboutHandles;
     show(updateStatus, true);
-    const msg = neutralizeBidi(res.message ? res.message : 'Unable to check for updates.');
+    const msg = neutralizeBidi(res.message ? res.message : tStr('caelbit.about.error_fallback', null, 'Unable to check for updates.'));
     updateMsg.textContent = msg;
     setReleaseUrl('');
     show(viewReleaseBtn, false);
@@ -4074,7 +4653,7 @@
       updateStatus.className = 'about-update-status';
     } else if (res.status === 'in_progress') {
       updateStatus.className = 'about-update-status';
-      updateMsg.textContent = 'Checking GitHub Releases…';
+      updateMsg.textContent = tStr('common.about.checking_github', null, 'Checking GitHub Releases…');
     } else {
       updateStatus.className = 'about-update-status status-error';
     }
@@ -4087,21 +4666,23 @@
 
     const updateStatus = h('div', { id: 'about-update-status', class: 'about-update-status hidden', role: 'status', 'aria-live': 'polite' });
     const updateMsg = h('span', { id: 'about-update-msg' });
-    const viewReleaseBtn = h('button', { id: 'btn-copy-release', type: 'button', class: 'btn primary small hidden', text: 'View Release on GitHub' });
+    const viewReleaseBtn = h('button', { id: 'btn-copy-release', type: 'button', class: 'btn primary small hidden', text: tStr('common.about.view_release', null, 'View Release on GitHub') });
     let lastReleaseUrl = '';
     viewReleaseBtn.addEventListener('click', () => {
-      if (lastReleaseUrl) confirmExternalLink(lastReleaseUrl, 'Release Page');
+      if (lastReleaseUrl) confirmExternalLink(lastReleaseUrl, tStr('caelbit.about.release_page', null, 'Release Page'));
     });
     updateStatus.append(updateMsg, viewReleaseBtn);
 
-    const checkBtn = h('button', { id: 'btn-check-updates', type: 'button', class: 'btn primary', text: 'Check for Updates…' });
-    const repoBtn = h('button', { id: 'btn-about-repo', type: 'button', class: 'btn', text: 'GitHub Repository' });
-    repoBtn.addEventListener('click', () => confirmExternalLink(repoUrl, 'GitHub Repository'));
+    const checkBtn = h('button', { id: 'btn-check-updates', type: 'button', class: 'btn primary', text: tStr('common.about.check_updates', null, 'Check for Updates…') });
+    const repoLabel = tStr('common.about.github_repo', null, 'GitHub Repository');
+    const repoBtn = h('button', { id: 'btn-about-repo', type: 'button', class: 'btn', text: repoLabel });
+    repoBtn.addEventListener('click', () => confirmExternalLink(repoUrl, repoLabel));
 
-    const mitLink = h('a', { id: 'link-about-license', class: 'about-license-link', href: mitUrl, text: 'MIT License' });
+    const mitLabel = tStr('common.about.mit_license', null, 'MIT License');
+    const mitLink = h('a', { id: 'link-about-license', class: 'about-license-link', href: mitUrl, text: mitLabel });
     mitLink.addEventListener('click', e => {
       e.preventDefault();
-      confirmExternalLink(mitUrl, 'MIT License');
+      confirmExternalLink(mitUrl, mitLabel);
     });
 
     activeAboutHandles = {
@@ -4119,7 +4700,7 @@
       if (activeAboutHandles) {
         show(activeAboutHandles.updateStatus, true);
         activeAboutHandles.updateStatus.className = 'about-update-status';
-        activeAboutHandles.updateMsg.textContent = 'Checking GitHub Releases…';
+        activeAboutHandles.updateMsg.textContent = tStr('common.about.checking_github', null, 'Checking GitHub Releases…');
         activeAboutHandles.setReleaseUrl('');
         show(activeAboutHandles.viewReleaseBtn, false);
       }
@@ -4127,7 +4708,7 @@
         const res = await invoke('check_for_updates');
         if (!res || res.status !== 'in_progress') {
           updateCheckInFlight = false;
-          lastUpdateResult = res || { status: 'error', message: 'Unable to check for updates.' };
+          lastUpdateResult = res || { status: 'error', message: tStr('caelbit.about.error_fallback', null, 'Unable to check for updates.') };
           if (!res || res.status !== 'not_configured') {
             const rawSecs = Number(res && res.retry_after_secs);
             const uiSecs = Math.min(
@@ -4150,15 +4731,15 @@
     checkBtn.addEventListener('click', runUpdateCheck);
 
     openModal({
-      title: 'About CaelBit',
+      title: tStr('caelbit.about.title', null, 'About CaelBit'),
       className: 'about-modal',
       body: h('div', { class: 'about-box' },
         h('div', { class: 'about-head' },
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', text: 'v0.16.0' }))),
-        h('p', { class: 'about-desc', text: 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.' }),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.16.0' }))),
+        h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,
         h('div', { class: 'about-credits' }, mitLink)),
@@ -4171,7 +4752,7 @@
     if (updateCheckInFlight) {
       show(updateStatus, true);
       updateStatus.className = 'about-update-status';
-      updateMsg.textContent = 'Checking GitHub Releases…';
+      updateMsg.textContent = tStr('common.about.checking_github', null, 'Checking GitHub Releases…');
     } else if (lastUpdateResult) {
       renderAboutUpdateResult(lastUpdateResult);
     }
@@ -4217,55 +4798,64 @@
       });
       applyAppearance(sync);
       const t = themeList().find(x => x.id === id);
-      const msg = `Color theme: ${t ? t.name : id}`;
+      const themeName = t ? displayThemeName(t) : id;
+      const msg = tStr('caelbit.dialog.status_color_theme', { theme: themeName }, `Color theme: ${themeName}`);
       announce(msg);
       toast(msg, 'info', 2000);
     } catch (e) { fail(e); }
   }
 
   function openCommandPalette() {
+    const catCmd = tStr('caelbit.palette.cat_command', null, 'Command');
+    const catView = tStr('caelbit.palette.cat_view', null, 'View');
+    const catToggle = tStr('caelbit.palette.cat_toggle', null, 'Toggle');
+    const catTheme = tStr('caelbit.palette.cat_theme', null, 'Theme');
+    const catGroup = tStr('caelbit.palette.cat_group', null, 'Group');
+    const catEntry = tStr('caelbit.palette.cat_entry', null, 'Entry');
+
     const commands = [
-      { category: 'Command', label: 'Choose a program…', run: () => openProcPicker() },
-      S.attached ? { category: 'Command', label: 'Detach from program', run: () => $('#btn-detach').click() } : null,
-      { category: 'Command', label: 'Open table…', kbd: 'Ctrl+O', run: tableOpen },
-      { category: 'Command', label: 'New table', kbd: 'Ctrl+N', run: tableNew },
-      { category: 'Command', label: 'Save table', kbd: 'Ctrl+S', run: () => tableSave(false) },
-      { category: 'Command', label: 'Save table as…', kbd: 'Ctrl+Shift+S', run: () => tableSave(true) },
-      { category: 'Command', label: 'Import Cheat Engine table (.CT)…', run: ctImport },
-      { category: 'Command', label: 'Add address manually…', run: () => openEntryEditor(null) },
-      { category: 'Command', label: 'Table details…', run: openTableInfo },
-      { category: 'Command', label: 'Choose columns…', run: () => $('#btn-columns').click() },
-      { category: 'Command', label: 'Collapse all groups', run: () => setAllGroups(true) },
-      { category: 'Command', label: 'Expand all groups', run: () => setAllGroups(false) },
-      { category: 'View', label: 'Switch to Table tab', run: () => switchTab('table') },
-      { category: 'View', label: 'Switch to Extensions tab', run: () => switchTab('ext') },
-      { category: 'View', label: 'Switch to Pointer scan tab', run: () => switchTab('pointer') },
-      { category: 'View', label: 'Switch to Memory tab', run: () => switchTab('mem') },
-      { category: 'View', label: 'Switch to Log tab', run: () => switchTab('log') },
-      { category: 'Toggle', label: 'Cycle theme mode (System / Light / Dark)', kbd: 'Ctrl+Shift+T', run: cycleThemeMode },
-      { category: 'Toggle', label: 'Toggle Always on Top', kbd: 'Ctrl+Shift+P', run: toggleOnTop },
-      { category: 'Toggle', label: 'Toggle Fullscreen', kbd: 'F11', run: toggleFullscreen },
-      { category: 'Command', label: 'Preferences…', kbd: 'Ctrl+,', run: () => openSettings() },
-      { category: 'Command', label: 'About CaelBit', run: () => openAbout(false) },
-      { category: 'Command', label: 'Check for Updates…', run: () => openAbout(true) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_choose_program', null, 'Choose a program…'), run: () => openProcPicker() },
+      S.attached ? { category: catCmd, label: tStr('caelbit.palette.cmd_detach', null, 'Detach from program'), run: () => $('#btn-detach').click() } : null,
+      { category: catCmd, label: tStr('caelbit.palette.cmd_open_table', null, 'Open table…'), kbd: 'Ctrl+O', run: tableOpen },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_new_table', null, 'New table'), kbd: 'Ctrl+N', run: tableNew },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_save_table', null, 'Save table'), kbd: 'Ctrl+S', run: () => tableSave(false) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_save_table_as', null, 'Save table as…'), kbd: 'Ctrl+Shift+S', run: () => tableSave(true) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_import_ct', null, 'Import Cheat Engine table (.CT)…'), run: ctImport },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_add_entry', null, 'Add address manually…'), run: () => openEntryEditor(null) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_table_details', null, 'Table details…'), run: openTableInfo },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_columns', null, 'Choose columns…'), run: () => $('#btn-columns').click() },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_collapse_all', null, 'Collapse all groups'), run: () => setAllGroups(true) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_expand_all', null, 'Expand all groups'), run: () => setAllGroups(false) },
+      { category: catView, label: tStr('caelbit.palette.cmd_tab_table', null, 'Switch to Table tab'), run: () => switchTab('table') },
+      { category: catView, label: tStr('caelbit.palette.cmd_tab_ext', null, 'Switch to Extensions tab'), run: () => switchTab('ext') },
+      { category: catView, label: tStr('caelbit.palette.cmd_tab_pointer', null, 'Switch to Pointer scan tab'), run: () => switchTab('pointer') },
+      { category: catView, label: tStr('caelbit.palette.cmd_tab_mem', null, 'Switch to Memory tab'), run: () => switchTab('mem') },
+      { category: catView, label: tStr('caelbit.palette.cmd_tab_log', null, 'Switch to Log tab'), run: () => switchTab('log') },
+      { category: catToggle, label: tStr('caelbit.palette.cmd_cycle_theme', null, 'Cycle theme mode (System / Light / Dark)'), kbd: 'Ctrl+Shift+T', run: cycleThemeMode },
+      { category: catToggle, label: tStr('caelbit.palette.cmd_toggle_pin', null, 'Toggle Always on Top'), kbd: 'Ctrl+Shift+P', run: toggleOnTop },
+      { category: catToggle, label: tStr('caelbit.palette.cmd_toggle_fullscreen', null, 'Toggle Fullscreen'), kbd: 'F11', run: toggleFullscreen },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_prefs', null, 'Preferences…'), kbd: 'Ctrl+,', run: () => openSettings() },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_about', null, 'About CaelBit'), run: () => openAbout(false) },
+      { category: catCmd, label: tStr('caelbit.palette.cmd_check_updates', null, 'Check for Updates…'), run: () => openAbout(true) },
     ].filter(Boolean);
 
-    const themes = themeList().map(t => ({
-      category: 'Theme',
-      label: t.is_user ? `${t.name} (Custom)` : t.name,
-      sub: t.id === S.appearance.color_theme ? 'active' : t.id,
+    const activeBadge = tStr('caelbit.palette.active_theme', null, 'active');
+    const themes = orderedThemeList().map(t => ({
+      category: catTheme,
+      label: themeOptionLabel(t),
+      sub: t.id === S.appearance.color_theme ? activeBadge : t.id,
       run: () => applyThemeById(t.id),
     }));
 
     const entries = [
       ...groupNames().map(g => ({
-        category: 'Group',
+        category: catGroup,
         label: neutralizeBidi(g),
-        sub: 'group',
+        sub: catGroup.toLowerCase(),
         run: () => jumpToTableGroup(g),
       })),
       ...((S.table && S.table.entries) || []).map(e => ({
-        category: 'Entry',
+        category: catEntry,
         label: neutralizeBidi(e.entry.name),
         sub: neutralizeBidi(e.entry.group || ''),
         run: () => jumpToTableEntry(e.id),
@@ -4280,12 +4870,12 @@
       'aria-expanded': 'true',
       'aria-controls': 'palette-list',
       'aria-autocomplete': 'list',
-      'aria-label': 'Command palette search',
-      placeholder: 'Type > for commands, @ for themes, # for entries…',
+      'aria-label': tStr('caelbit.a11y.palette_search', null, 'Command palette search'),
+      placeholder: tStr('caelbit.palette.placeholder', null, 'Type to search commands, themes, or entries…'),
       spellcheck: 'false',
       autocomplete: 'off',
     });
-    const list = h('div', { id: 'palette-list', class: 'palette-list', role: 'listbox', 'aria-label': 'Command palette results' });
+    const list = h('div', { id: 'palette-list', class: 'palette-list', role: 'listbox', 'aria-label': tStr('common.a11y.command_palette_results', null, 'Command palette results') });
     const paletteStatus = h('div', { id: 'palette-status', class: 'sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     let filtered = [];
     let activeIdx = 0;
@@ -4346,12 +4936,12 @@
       filtered = filtered.slice(0, 80);
       activeIdx = 0;
       if (!filtered.length) {
-        list.replaceChildren(h('div', { class: 'palette-empty', text: 'No matching commands, themes, or entries.' }));
+        list.replaceChildren(h('div', { class: 'palette-empty', text: tStr('caelbit.palette.no_results', null, 'No matching commands, themes, or entries.') }));
         input.removeAttribute('aria-activedescendant');
-        paletteStatus.textContent = 'No matching results';
+        paletteStatus.textContent = tStr('common.palette.no_results_status', null, 'No matching results');
         return;
       }
-      paletteStatus.textContent = `${filtered.length} ${filtered.length === 1 ? 'result' : 'results'}`;
+      paletteStatus.textContent = tCount('common.palette.result_count', filtered.length);
       const rows = filtered.map((it, idx) => {
         const btn = h('button', {
           type: 'button',
@@ -4391,9 +4981,9 @@
       renderList();
     };
     const prefixes = h('div', { class: 'palette-prefixes' },
-      h('button', { type: 'button', class: 'btn small palette-prefix', text: '> Commands', onClick: () => setPrefix('> ') }),
-      h('button', { type: 'button', class: 'btn small palette-prefix', text: '@ Themes', onClick: () => setPrefix('@ ') }),
-      h('button', { type: 'button', class: 'btn small palette-prefix', text: '# Entries', onClick: () => setPrefix('# ') }));
+      h('button', { type: 'button', class: 'btn small palette-prefix', dir: 'ltr', text: `> ${tStr('common.palette.hint_commands', null, 'commands')}`, onClick: () => setPrefix('> ') }),
+      h('button', { type: 'button', class: 'btn small palette-prefix', dir: 'ltr', text: `@ ${tStr('common.palette.hint_themes', null, 'themes')}`, onClick: () => setPrefix('@ ') }),
+      h('button', { type: 'button', class: 'btn small palette-prefix', dir: 'ltr', text: `# ${tStr('caelbit.palette.hint_entries', null, 'entries')}`, onClick: () => setPrefix('# ') }));
 
     input.addEventListener('input', renderList);
     input.addEventListener('keydown', e => {
@@ -4409,7 +4999,7 @@
 
     renderList();
     modal = openModal({
-      title: 'Command Palette',
+      title: tStr('common.a11y.command_palette', null, 'Command Palette'),
       className: 'palette-modal',
       backdropClass: 'palette-back',
       body: [h('div', { class: 'palette-top' }, input, prefixes), list, paletteStatus],
@@ -4432,34 +5022,45 @@
     S.extSig = extSig(S.exts);
     const list = $('#ext-list');
     list.replaceChildren(...S.exts.map(x => {
-      const status = x.error ? h('span', { class: 'pill bad', text: 'Error' }) : x.enabled ? h('span', { class: 'pill on', text: 'On' }) : h('span', { class: 'pill', text: 'Off' });
-      const toggle = h('button', { class: 'btn small ' + (x.enabled ? '' : 'primary'), text: x.enabled ? 'Turn off' : 'Turn on' });
+      const status = x.error
+        ? h('span', { class: 'pill bad', text: tStr('caelbit.ext.status_error', null, 'Error') })
+        : x.enabled
+          ? h('span', { class: 'pill on', text: tStr('caelbit.ext.status_on', null, 'On') })
+          : h('span', { class: 'pill', text: tStr('caelbit.ext.status_off', null, 'Off') });
+      const toggle = h('button', {
+        class: 'btn small ' + (x.enabled ? '' : 'primary'),
+        text: x.enabled ? tStr('caelbit.ext.turn_off', null, 'Turn off') : tStr('caelbit.ext.turn_on', null, 'Turn on'),
+      });
       toggle.addEventListener('click', () => (x.enabled ? extEnable(x, false) : extEnable(x, true)));
-      const reload = h('button', { class: 'btn small', text: 'Reload', title: 'Load the script again (after editing it)', disabled: !x.enabled });
+      const reload = h('button', { class: 'btn small', text: tStr('caelbit.ext.reload', null, 'Reload'), title: tStr('caelbit.ext.reload_title', null, 'Load the script again (after editing it)'), disabled: !x.enabled });
       reload.addEventListener('click', () => extReload(x));
       // (a script inside a one-file table has no file of its own that would stay)
-      const remove = h('button', { class: 'btn small', text: 'Remove', title: x.inside ? "Remove from this table. Its script is inside the table's file, and is taken out of it the next time you save" : 'Remove from this table (the file stays on disk)' });
+      const remove = h('button', {
+        class: 'btn small',
+        text: tStr('caelbit.ext.remove', null, 'Remove'),
+        title: x.inside
+          ? tStr('caelbit.ext.remove_inside_title', null, 'Remove from this table. Its script is inside the table file and removed on next save.')
+          : tStr('caelbit.ext.remove_disk_title', null, 'Remove from this table (the file stays on disk)'),
+      });
       remove.addEventListener('click', () => removeExt(x));
-      // (only an extension the table names a readme for has the button; it works whether the
-      // extension is on or off)
-      const readme = x.readme ? h('button', { class: 'btn small ext-readme', text: 'Readme', title: 'How this extension is used: its readme' }) : null;
+      const readme = x.readme ? h('button', { class: 'btn small ext-readme', text: tStr('caelbit.ext.readme', null, 'Readme'), title: tStr('caelbit.ext.readme_title', null, 'How this extension is used: its readme') }) : null;
       if (readme) readme.addEventListener('click', () => openReadme(x.index));
       const safePath = neutralizeBidi(x.path);
       const card = h('div', { class: 'ext-card', 'data-index': x.index },
-        h('div', { class: 'ext-head' }, h('span', { class: 'name', text: x.name }), status, h('span', { class: 'path', text: safePath, title: safePath }), readme, toggle, reload, remove));
+        h('div', { class: 'ext-head' }, h('span', { class: 'name', text: x.name }), status, h('span', { class: 'path', dir: 'ltr', text: safePath, title: safePath }), readme, toggle, reload, remove));
       // what the table says about it: one line, and whether the table's entries need it
-      const about = [x.about, x.needed ? 'The table needs this one.' : null].filter(Boolean).join(' ');
+      const about = [x.about, x.needed ? tStr('caelbit.ext.needed_note', null, 'The table needs this one.') : null].filter(Boolean).join(' ');
       if (about) card.append(h('div', { class: 'ext-about' + (x.needed ? ' needed' : ''), text: about }));
-      if (x.error) card.append(h('div', { class: 'ext-err', text: x.error }));
+      if (x.error) card.append(h('div', { class: 'ext-err', dir: 'ltr', text: x.error }));
       if (x.enabled && x.controls.length) card.append(...controlBlocks(x));
       if (x.enabled && x.keys.length) {
-        card.append(h('div', { class: 'ext-keys' }, 'Hotkeys: ', x.keys.map(([k, f]) => h('span', {}, h('span', { class: 'chip', text: k }), f + '   '))));
+        card.append(h('div', { class: 'ext-keys' }, tStr('caelbit.ext.hotkeys_label', null, 'Hotkeys:') + ' ', x.keys.map(([k, f]) => h('span', {}, h('span', { class: 'chip', dir: 'ltr', text: k }), f + '   '))));
       }
       return card;
     }));
     show($('#ext-empty'), S.exts.length === 0);
     const on = S.exts.filter(x => x.enabled).length;
-    $('#tab-ext-n').textContent = S.exts.length ? `${on}/${S.exts.length}` : '';
+    $('#tab-ext-n').textContent = S.exts.length ? `${fmtInt(on)}/${fmtInt(S.exts.length)}` : '';
   }
 
   // ---- readmes. A table, and each of its extensions, can come with a readme: a Markdown file
@@ -4471,24 +5072,25 @@
   async function openReadme(index) {
     let out;
     try { out = await invoke('readme', { index: index == null ? null : index }); } catch (e) {
-      showErrorDialog("Couldn't open readme", "CaelBit couldn't load this readme.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.readme.err_title', null, "Couldn't open readme"),
+        tStr('caelbit.readme.err_msg', null, "CaelBit couldn't load this readme."),
+        errText(e),
+      );
       return;
     }
     const pieces = out.problem ? [] : readmeBlocks(out.blocks);
     const shown = openModal({
-      title: `Readme: ${neutralizeBidi(out.title)}`,
+      title: tStr('caelbit.readme.title', { title: neutralizeBidi(out.title) }, `Readme: ${neutralizeBidi(out.title)}`),
       wide: true,
       body: [
-        h('p', { class: 'muted small readme-file', text: neutralizeBidi(out.file), title: 'The file this readme is in, as the table lists it' }),
+        h('p', { class: 'muted small readme-file', dir: 'ltr', text: neutralizeBidi(out.file), title: tStr('caelbit.readme.file_title', null, 'The file this readme is in, as the table lists it') }),
         out.problem ? h('p', { class: 'readme-problem', text: neutralizeBidi(out.problem) })
           : pieces.length ? h('div', { class: 'readme' }, pieces)
-            : h('p', { class: 'muted readme-empty', text: 'This readme has nothing in it.' }),
+            : h('p', { class: 'muted readme-empty', text: tStr('caelbit.readme.empty', null, 'This readme has nothing in it.') }),
       ],
-      buttons: [{ label: 'Close', kind: 'primary' }],
+      buttons: [{ label: tStr('common.dialog.close', null, 'Close'), kind: 'primary' }],
     });
-    // The keyboard goes to the readme's own button. (A readme has nothing to type into, so the
-    // keyboard would stay on the button that opened it, underneath: Enter or Space there would
-    // open a second copy over the first.)
     $('button', shown.foot).focus();
   }
 
@@ -4532,13 +5134,13 @@
     const address = String(s.address == null ? '' : s.address);
     const text = readmeSpans(s.spans);
     if (!address) return h('span', { class: 'rd-link' }, text);
-    const copy = h('button', { class: 'rd-copy', type: 'button', text: 'Copy address', title: "CaelBit doesn't open links. Copy the address, then open it in your browser if you trust it." });
-    copy.addEventListener('click', () => copyText(address, 'the address'));
+    const copy = h('button', { class: 'rd-copy', type: 'button', text: tStr('caelbit.readme.copy_address', null, 'Copy address'), title: tStr('caelbit.readme.copy_address_title', null, 'CaelBit does not open links. Copy the address to open it in your browser if you trust it.') });
+    copy.addEventListener('click', () => copyText(address, tStr('caelbit.ctx.address', null, 'Address')));
     // (a link written as nothing but its address is shown once)
     const plain = Array.isArray(s.spans) && s.spans.length === 1 && s.spans[0].kind === 'text' && s.spans[0].text === address;
     return h('span', { class: 'rd-link' },
       plain || !text.length ? null : [h('span', { class: 'rd-link-text' }, text), ' '],
-      h('span', { class: 'rd-addr', text: neutralizeBidi(address) }), ' ', copy);
+      h('span', { class: 'rd-addr', dir: 'ltr', text: neutralizeBidi(address) }), ' ', copy);
   }
 
   /**
@@ -4582,8 +5184,8 @@
       return h('label', { class: 'check' }, cb, c.label);
     }
     if (c.kind === 'number') {
-      const inp = h('input', { type: 'text', value: c.value, spellcheck: 'false' });
-      const set = h('button', { class: 'btn small', text: 'Set' });
+      const inp = h('input', { type: 'text', dir: 'ltr', value: c.value, spellcheck: 'false' });
+      const set = h('button', { class: 'btn small', text: tStr('caelbit.ext.picker_set', null, 'Set') });
       set.addEventListener('click', () => run(inp.value));
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') run(inp.value); });
       return h('span', { class: 'ctl-num' }, h('span', { text: c.label }), inp, set);
@@ -4625,7 +5227,8 @@
   function setPickText(btn, text) {
     const chosen = text && text.trim() ? text : '';
     const t = $('.pick-text', btn);
-    if (t.textContent !== (chosen || 'Choose…')) t.textContent = chosen || 'Choose…';
+    const label = chosen || tStr('caelbit.ext.picker_choose', null, 'Choose…');
+    if (t.textContent !== label) t.textContent = label;
     btn.classList.toggle('unset', !chosen);
     // (a long name is cut off in the button: pointing at it shows all of it)
     if (chosen) btn.title = chosen; else btn.removeAttribute('title');
@@ -4683,10 +5286,10 @@
       return -1;
     };
 
-    const search = h('input', { type: 'text', class: 'pick-search', spellcheck: 'false', autocomplete: 'off', placeholder: 'Type to narrow the list', 'aria-label': 'Search the list' });
+    const search = h('input', { type: 'text', class: 'pick-search', spellcheck: 'false', autocomplete: 'off', placeholder: tStr('caelbit.ext.picker_search', null, 'Type to narrow the list'), 'aria-label': tStr('caelbit.a11y.search_list', null, 'Search the list') });
     const countEl = h('div', { class: 'pick-count' });
     const cut = got.total > rows.length
-      ? h('div', { class: 'pick-cut', text: `Only the first ${fmtInt(rows.length)} of ${fmtInt(got.total)} rows are in this list.` }) : null;
+      ? h('div', { class: 'pick-cut', text: tStr('caelbit.ext.picker_cut', { shown: fmtInt(rows.length), total: fmtInt(got.total) }, `Only the first ${fmtInt(rows.length)} of ${fmtInt(got.total)} rows are in this list.`) }) : null;
     const space = h('div', { class: 'pick-space' });
     const none = h('div', { class: 'pick-none hidden' });
     const list = h('div', { class: 'pick-list', role: 'listbox' }, space, none);
@@ -4741,10 +5344,14 @@
         for (let i = 0; i < hay.length; i++) if (words.every(w => hay[i].includes(w))) shown.push(i);
       }
       const n = count();
-      countEl.textContent = !rows.length ? 'This list is empty.'
-        : !words.length ? `${fmtInt(n - off.size)} to choose from` + (off.size ? `, ${fmtInt(off.size)} greyed out` : '')
-          : `${fmtInt(n)} of ${fmtInt(rows.length)} ${n === 1 ? 'matches' : 'match'}`;
-      none.textContent = n || !rows.length ? '' : `Nothing matches "${search.value.trim()}".`;
+      countEl.textContent = !rows.length
+        ? tStr('caelbit.ext.picker_empty', null, 'This list is empty.')
+        : !words.length
+          ? (off.size
+            ? tStr('caelbit.ext.picker_count_off', { count: fmtInt(n - off.size), disabled: fmtInt(off.size) }, `${fmtInt(n - off.size)} to choose from, ${fmtInt(off.size)} greyed out`)
+            : tStr('caelbit.ext.picker_count', { count: fmtInt(n) }, `${fmtInt(n)} to choose from`))
+          : tStr('caelbit.ext.picker_match', { matched: fmtInt(n), total: fmtInt(rows.length) }, `${fmtInt(n)} of ${fmtInt(rows.length)} match`);
+      none.textContent = n || !rows.length ? '' : tStr('caelbit.ext.picker_no_match', { query: search.value.trim() }, `Nothing matches "${search.value.trim()}".`);
       show(none, !n && rows.length > 0);
       space.style.height = n * rowTall + 'px';
       list.scrollTop = 0;
@@ -4856,10 +5463,10 @@
 
   async function removeExt(x) {
     const what = x.inside
-      ? `Remove "${x.name}" from this table? Its script is inside the table's file, and is taken out of that file the next time you save.`
-      : `Remove "${x.name}" from this table? The file itself is not deleted.`;
+      ? tStr('caelbit.ext.remove_inside_msg', { name: neutralizeBidi(x.name) }, `Remove "${x.name}" from this table? Its script is inside the table file and will be removed the next time you save.`)
+      : tStr('caelbit.ext.remove_disk_msg', { name: neutralizeBidi(x.name) }, `Remove "${x.name}" from this table? The file itself is not deleted.`);
     const tok = S.stateToken;
-    if (!(await confirmBox('Remove extension', what, 'Remove', true)) || S.stateToken !== tok) return;
+    if (!(await confirmBox(tStr('caelbit.ext.remove_title', null, 'Remove extension'), what, tStr('caelbit.ext.remove', null, 'Remove'), true)) || S.stateToken !== tok) return;
     try { await invoke('ext_remove', { index: x.index }); await loadExts(); } catch (e) { fail(e); }
   }
 
@@ -4869,13 +5476,16 @@
       const ok = await new Promise(resolve => {
         let r = false;
         openModal({
-          title: 'Turn on this extension?',
+          title: tStr('caelbit.ext.enable_title', null, 'Turn on this extension?'),
           level: 'warning',
           body: [
-            h('p', {}, 'File: ', h('span', { class: 'mono', text: neutralizeBidi(x.path) })),
-            h('div', { class: 'warnbox', text: 'An extension can read and change the memory of the program you attach to — that is what it is for. It cannot open your files, use the internet, or start programs. Only turn on scripts from people you trust, because a bad script could still make a game crash or ruin a save.' }),
+            h('p', {}, tStr('caelbit.ext.enable_file_label', null, 'File:') + ' ', h('span', { class: 'mono', dir: 'ltr', text: neutralizeBidi(x.path) })),
+            h('div', { class: 'warnbox', text: tStr('caelbit.ext.enable_warn', null, 'An extension can read and change the memory of the program you attach to. It cannot open your files, use the internet, or start programs. Only turn on scripts from people you trust.') }),
           ],
-          buttons: [{ label: 'Cancel' }, { label: 'Turn on', kind: 'primary', onClick: () => { r = true; } }],
+          buttons: [
+            { label: tStr('common.dialog.cancel', null, 'Cancel') },
+            { label: tStr('caelbit.ext.turn_on', null, 'Turn on'), kind: 'primary', onClick: () => { r = true; } },
+          ],
           onClose: () => resolve(r),
         });
       });
@@ -4884,7 +5494,11 @@
     }
     try {
       await invoke('ext_enable', { index: x.index, on });
-      if (!quiet) toast(on ? `"${x.name}" is on.` : `"${x.name}" is off.`, 'ok');
+      if (!quiet) {
+        toast(on
+          ? tStr('caelbit.ext.turned_on_toast', { name: neutralizeBidi(x.name) }, `"${x.name}" is on.`)
+          : tStr('caelbit.ext.turned_off_toast', { name: neutralizeBidi(x.name) }, `"${x.name}" is off.`), 'ok');
+      }
     } catch (e) {
       fail(e);
     }
@@ -4939,22 +5553,27 @@
       await loadExts();
       pollStatus();
       switchTab('ext');
-      toast('Added. Click "Turn on" to start it.', 'ok');
+      toast(tStr('caelbit.ext.added_toast', null, 'Added. Click "Turn on" to start it.'), 'ok');
     } catch (e) {
-      showErrorDialog("Couldn't add extension", "The selected extension script couldn't be added.", errText(e));
+      showErrorDialog(
+        tStr('caelbit.ext.add_err_title', null, "Couldn't add extension"),
+        tStr('caelbit.ext.add_err_msg', null, "The selected extension script couldn't be added."),
+        errText(e),
+      );
     }
   }
 
   // ------------------------------------------------------------------ log
-  /** The number on the Log tab: the warnings and errors nobody has seen yet, together. It is yellow
-   *  while there are only warnings and red once there is an error; the tab's hint says how many of each. */
   function showUnseen() {
     const { warn, error } = S.unseen;
     const n = $('#tab-log-n');
-    n.textContent = warn + error ? String(warn + error) : '';
+    n.textContent = warn + error ? fmtInt(warn + error) : '';
     n.classList.toggle('warn', !error);
     n.classList.toggle('error', error > 0);
-    const hint = [warn && plural(warn, 'warning', 'warnings'), error && plural(error, 'error', 'errors')].filter(Boolean).join(', ');
+    const hint = [
+      warn && tCount('caelbit.count.warnings', warn),
+      error && tCount('caelbit.count.errors', error),
+    ].filter(Boolean).join(', ');
     const tab = n.closest('.tab');
     if (hint) tab.title = hint; else tab.removeAttribute('title');
   }
@@ -4981,6 +5600,7 @@
       if ($('#log-follow').checked && (atBottom || S.tab !== 'log')) list.scrollTop = list.scrollHeight;
       const last = lines[lines.length - 1];
       const st = $('#status-text');
+      st.dataset.custom = '1';
       st.textContent = (last.source !== 'CaelBit' ? last.source + ': ' : '') + last.text;
       st.className = last.level === 'warn' || last.level === 'error' ? last.level : '';
       showUnseen();
@@ -5000,7 +5620,7 @@
   }
 
   function syncDocumentTitle() {
-    const safeName = neutralizeBidi(S.tableName || 'Untitled table');
+    const safeName = neutralizeBidi(S.tableName || tStr('caelbit.table.untitled', null, 'Untitled table'));
     const title = (S.dirty ? '● ' : '') + `CaelBit - ${safeName}` + (S.tableVersion ? ` · v${S.tableVersion}` : '');
     if (document.title !== title) document.title = title;
     invoke('window_set_title', { title }).catch(() => {});
@@ -5085,7 +5705,12 @@
       S.expanded.clear();
       await loadTable(true); // with every group folded, as when it is opened here
       await loadExts();
-      toast(`Claude opened "${neutralizeBidi(S.table.name)}"${S.table.version ? `, version ${S.table.version}` : ''} (${plural(S.table.entries.length, 'entry', 'entries')})`, 'info', 7000);
+      const safeName = neutralizeBidi(S.table.name);
+      const entriesLabel = tCount('caelbit.count.entries', S.table.entries.length);
+      const msg = S.table.version
+        ? tStr('caelbit.dialog.claude_opened_version_toast', { name: safeName, version: fmtInt(S.table.version), entries: entriesLabel }, `Claude opened "${safeName}", version ${S.table.version} (${entriesLabel})`)
+        : tStr('caelbit.dialog.claude_opened_toast', { name: safeName, entries: entriesLabel }, `Claude opened "${safeName}" (${entriesLabel})`);
+      toast(msg, 'info', 7000);
     } else {
       await loadTable();
       await pollExts(true); // Claude may have turned one on or off
@@ -5095,16 +5720,22 @@
   }
 
   function onJobDone(job) {
-    const what = job.kind === 'scan' ? 'Scan' : 'Pointer scan';
+    const what = job.kind === 'scan'
+      ? tStr('caelbit.scan.heading', null, 'Scan')
+      : tStr('caelbit.tabs.pointer_scan', null, 'Pointer scan');
     if (job.error) {
       const cancelled = /cancel/i.test(job.error);
-      const msg = cancelled ? `${what} cancelled.` : `${what} stopped: ${neutralizeBidi(job.error)}`;
+      const msg = cancelled
+        ? tStr('caelbit.scan.cancelled', { what }, `${what} cancelled.`)
+        : tStr('caelbit.scan.stopped', { what, error: neutralizeBidi(job.error) }, `${what} stopped: ${neutralizeBidi(job.error)}`);
       toast(msg, cancelled ? 'info' : 'error', 8000);
       announce(msg);
     } else {
-      const msg = `${what} finished in ${fmtSecs(job.elapsed_ms)}: ${job.message || ''}`;
-      $('#status-text').textContent = msg;
-      $('#status-text').className = '';
+      const msg = tStr('caelbit.scan.finished', { what, elapsed: fmtSecs(job.elapsed_ms), message: job.message || '' }, `${what} finished in ${fmtSecs(job.elapsed_ms)}: ${job.message || ''}`);
+      const stEl = $('#status-text');
+      stEl.dataset.custom = '1';
+      stEl.textContent = msg;
+      stEl.className = '';
       announce(msg);
     }
     if (job.kind === 'scan') {
@@ -5118,7 +5749,7 @@
         switchTab('pointer');
         if (!S.ptrHintShown) {
           S.ptrHintShown = true;
-          toast('Tip: click "Save results…" to keep these chains. Then you can filter them after restarting the game, even if you close CaelBit.', 'info', 9000);
+          toast(tStr('caelbit.pointer.tip_save', null, 'Tip: click "Save results…" to keep these chains so you can filter them after restarting the game.'), 'info', 9000);
         }
       }
     }
@@ -5292,20 +5923,23 @@
       document.execCommand('copy');
       ta.remove();
     }
-    toast(`Copied ${what}.`, 'ok', 2000);
+    toast(tStr('caelbit.dialog.copied_toast', { what }, `Copied ${what}.`), 'ok', 2000);
   }
 
   /** A small window asking for one line of text. `help` adds a line of explanation under the box. */
   /** Ask for a text. The answer is null for Cancel, and for an empty text unless `empty` says that
    *  it is an answer too. */
-  function promptBox({ title, label, value = '', placeholder = '', okLabel = 'OK', help = '', empty = false }) {
+  function promptBox({ title, label, value = '', placeholder = '', okLabel = null, help = '', empty = false }) {
     return new Promise(resolve => {
       let result = null;
       const inp = h('input', { type: 'text', value, placeholder, spellcheck: 'false' });
       const m = openModal({
         title,
         body: [h('p', { text: label }), inp, help ? h('p', { class: 'help', text: help }) : null],
-        buttons: [{ label: 'Cancel' }, { label: okLabel, kind: 'primary', onClick: () => { result = inp.value.trim(); } }],
+        buttons: [
+          { label: tStr('common.dialog.cancel', null, 'Cancel') },
+          { label: okLabel || tStr('common.dialog.ok', null, 'OK'), kind: 'primary', onClick: () => { result = inp.value.trim(); } },
+        ],
         onClose: () => resolve(result || (empty ? result : null)),
       });
       inp.addEventListener('keydown', e => {
@@ -5376,14 +6010,18 @@
       } catch (e) { problems.push(errText(e)); }
     }
     if (problems.length) toast(problems.join('\n'), 'error', 9000);
-    else toast(ids.length > 1 ? `Restored ${ids.length} entries.` : 'Restored the previous value.', 'ok', 2500);
+    else {
+      toast(ids.length > 1
+        ? tStr('caelbit.entry.restored_many', { count: fmtInt(ids.length) }, `Restored ${ids.length} entries.`)
+        : tStr('caelbit.entry.restored_one', null, 'Restored the previous value.'), 'ok', 2500);
+    }
     refreshTableValues();
   }
 
   /** Freeze or unfreeze entries. Gives the ones it did, or none when not all of it worked (a
    *  notice says what didn't). Entries that can't be read are left out of a freeze. */
   async function freezeEntries(all, on) {
-    if (on && !S.attached) { toast('Choose a program first.'); return []; }
+    if (on && !S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return []; }
     const ids = on ? withoutGone(all) : all;
     let done = [];
     try {
@@ -5411,22 +6049,29 @@
       if (newId != null) S.entrySel = new Set([newId]);
       await loadTable();
       pollStatus();
-      toast({ make_main: 'Values are now read from that copy.', split: 'The copy is a separate entry now.', remove: 'Copy removed.' }[action] || 'Done.', 'ok', 3000);
+      const msgMap = {
+        make_main: tStr('caelbit.entry.copy_main_toast', null, 'Values are now read from that copy.'),
+        split: tStr('caelbit.entry.copy_split_toast', null, 'The copy is a separate entry now.'),
+        remove: tStr('caelbit.entry.copy_removed_toast', null, 'Copy removed.'),
+      };
+      toast(msgMap[action] || tStr('common.dialog.ok', null, 'OK'), 'ok', 3000);
     } catch (e) { fail(e); }
   }
 
   async function changeResultValues(addrs) {
-    if (!S.attached) { toast('Choose a program first.'); return; }
+    if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const text = await promptBox({
-      title: 'Change value',
-      label: addrs.length > 1 ? `New value for ${addrs.length} addresses (written straight into the game):` : 'New value (written straight into the game):',
-      placeholder: 'new value',
-      okLabel: 'Change',
+      title: tStr('caelbit.mem.change_btn', null, 'Change'),
+      label: addrs.length > 1
+        ? tStr('caelbit.entry.set_value_many', { count: tCount('caelbit.count.entries', addrs.length), places: tCount('caelbit.count.places', addrs.length) }, `New value for ${addrs.length} addresses:`)
+        : tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
+      placeholder: tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
+      okLabel: tStr('caelbit.mem.change_btn', null, 'Change'),
     });
     if (text == null) return;
     try {
       const res = await invoke('write_addresses', { addrs, value_type: S.scanVt, text });
-      afterWrite(res, addrs.length > 1 ? `Changed ${addrs.length} addresses.` : 'Changed.');
+      afterWrite(res, tStr('caelbit.entry.set_value_changed', { places: tCount('caelbit.count.places', addrs.length) }, `Changed ${addrs.length} addresses.`));
       loadResults();
     } catch (e) { fail(e); }
   }
@@ -5461,12 +6106,16 @@
     const same = all.size === 1;
     const now = same ? [...all][0] : '';
     const text = await promptBox({
-      title: 'Multiplier',
-      label: items.length > 1 ? `How many times larger the game keeps these ${items.length} values than it shows them:` : `How many times larger the game keeps "${items[0].entry.name}" than it shows it:`,
+      title: tStr('caelbit.entry.multiplier_title', null, 'Multiplier'),
+      label: items.length > 1
+        ? tStr('caelbit.entry.multiplier_label_many', { count: fmtInt(items.length) }, `How many times larger the game keeps these ${items.length} values than it shows them:`)
+        : tStr('caelbit.entry.multiplier_label_one', { name: neutralizeBidi(items[0].entry.name) }, `How many times larger the game keeps "${items[0].entry.name}" than it shows it:`),
       value: now,
-      placeholder: same ? 'none' : 'they have different ones',
-      help: "For a game that keeps 500 as 50000000: with 100000, the table shows and takes 500. The step, the hotkeys and the names for values are the game's numbers then too. Ones you typed before aren't converted. "
-        + (same ? 'Leave the box empty for no multiplier.' : 'Type 1 for no multiplier.'),
+      placeholder: same ? tStr('caelbit.entry.mult_placeholder', null, 'none') : '',
+      help: tStr('caelbit.entry.multiplier_help', null, "For a game that keeps 500 as 50000000: with 100000, the table shows and takes 500. The step, hotkeys, and value names use the game's numbers too.")
+        + ' ' + (same
+          ? tStr('caelbit.entry.multiplier_help_empty', null, 'Leave the box empty for no multiplier.')
+          : tStr('caelbit.entry.multiplier_help_one', null, 'Type 1 for no multiplier.')),
       empty: true,
     });
     if (text != null && text !== now) patchEntries(items.map(e => e.id), { multiplier: text });
@@ -5478,10 +6127,10 @@
     const n = items.length;
     const one = n === 1 ? items[0] : null;
     const att = !!S.attached;
-    const noProg = 'Choose a program first';
+    const noProg = tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).');
     const frozen = allFrozen(ids);
     const gone = att && !withoutGone(ids).length; // (nothing here to change or to freeze)
-    const goneHint = n > 1 ? NONE_READ : `It ${CANT_BE_READ}`;
+    const goneHint = n > 1 ? noneReadText() : tStr('caelbit.table.cant_read_now', null, 'cannot be read right now');
     const types = new Set(items.map(e => e.entry.type));
     const allInts = items.every(e => isInt(e.entry.type));
     const allHex = allInts && items.every(e => e.entry.hex);
@@ -5497,56 +6146,68 @@
     const exprOf = e => e.pattern ? `pattern ${e.pattern.bytes}${e.pattern.module ? ' in ' + e.pattern.module : ''}` : chainExpr(e.address || '', e.offsets);
     const valsOf = () => items.map(e => { const x = S.vals.get(e.id); return x && x.value != null ? x.value : ''; });
     const addrsOf = () => items.map(e => { const x = S.vals.get(e.id); return x && x.addr != null ? hexA(x.addr) : ''; });
+    const copyAddrLabel = tStr('caelbit.ctx.address', null, 'Address');
+    const copyValLabel = tStr('caelbit.ctx.value', null, 'Value');
+    const copyNameLabel = tStr('caelbit.ctx.name', null, 'Name');
+    const copyAddrsLabel = tStr('caelbit.ctx.addresses', null, 'Addresses');
+    const copyValsLabel = tStr('caelbit.ctx.values', null, 'Values');
+    const copyNamesLabel = tStr('caelbit.ctx.names', null, 'Names');
     return [
-      { label: n > 1 ? `Set value for ${n} entries…` : 'Set value…', shortcut: 'Enter', disabled: !att || gone, hint: gone ? goneHint : noProg, action: () => openSetValueDialog(ids) },
-      { label: frozen ? 'Unfreeze' : 'Freeze', shortcut: 'Space', disabled: (!att || gone) && !frozen, hint: gone ? goneHint : noProg, action: () => freezeEntries(ids, !frozen) },
+      { label: n > 1 ? tStr('caelbit.ctx.set_value_many', { count: fmtInt(n) }, `Set value for ${n} entries…`) : tStr('caelbit.ctx.set_value', null, 'Set value…'), shortcut: 'Enter', disabled: !att || gone, hint: gone ? goneHint : noProg, action: () => openSetValueDialog(ids) },
+      { label: frozen ? tStr('caelbit.ctx.unfreeze', null, 'Unfreeze') : tStr('caelbit.ctx.freeze', null, 'Freeze'), shortcut: 'Space', disabled: (!att || gone) && !frozen, hint: gone ? goneHint : noProg, action: () => freezeEntries(ids, !frozen) },
       (() => {
         const ways = new Set(items.map(e => freezeWay(e.entry)));
         return {
-          label: 'When frozen', disabled: !allNumbers, hint: 'Only numbers can be frozen one way: text is neither higher nor lower',
-          items: FREEZE_WAYS.map(([key, label, about]) => ({ label, title: about, checked: ways.size === 1 && ways.has(key), action: () => patchEntries(ids, { freeze: key }) })),
+          label: tStr('caelbit.ctx.when_frozen', null, 'When frozen'), disabled: !allNumbers, hint: '',
+          items: freezeWays().map(([key, label, about]) => ({ label, title: about, checked: ways.size === 1 && ways.has(key), action: () => patchEntries(ids, { freeze: key }) })),
         };
       })(),
       (() => {
         const can = items.filter(e => { const x = S.vals.get(e.id); return x && x.restorable && !x.error; }).map(e => e.id);
-        return { label: n > 1 ? 'Restore previous values' : 'Restore previous value', disabled: !att || !can.length, hint: !att ? noProg : gone ? goneHint : "CaelBit hasn't changed this since attaching", title: 'Put back what was there before the last change CaelBit made', action: () => restoreEntries(can) };
+        return { label: n > 1 ? tStr('caelbit.ctx.restore_prev_many', null, 'Restore previous values') : tStr('caelbit.ctx.restore_prev', null, 'Restore previous value'), disabled: !att || !can.length, hint: !att ? noProg : gone ? goneHint : '', action: () => restoreEntries(can) };
       })(),
-      { label: 'Browse memory here', disabled: !one || addr == null, hint: !one ? 'Select just one entry' : "The address can't be read right now", action: () => openMemory(addr, one.entry.type) },
+      { label: tStr('caelbit.ctx.browse_mem', null, 'Browse memory here'), disabled: !one || addr == null, hint: '', action: () => openMemory(addr, one.entry.type) },
       '-',
-      { label: 'Edit…', shortcut: 'F2', disabled: !one, hint: 'Select just one entry to edit it', action: () => openEntryEditor(one) },
-      { label: n > 1 ? `Duplicate ${n} entries` : 'Duplicate', action: () => duplicateEntries(ids) },
-      { label: 'Value type', items: VTYPES.map(([k, l]) => ({ label: l, checked: types.size === 1 && types.has(k), action: () => patchEntries(ids, { value_type: k }) })) },
-      { label: 'Show as hex', checked: allHex, disabled: !allInts || anyMultiplied, hint: anyMultiplied ? "An entry with a multiplier can't be shown as hex" : 'Only whole numbers can be shown in hex', title: 'Values you type for these entries are then read as hex too', action: () => patchEntries(ids, { hex: !allHex }) },
-      { label: 'Multiplier…', checked: !multipliers.has(null), disabled: !allNumbers, hint: 'Only numbers can have a multiplier', title: 'For a game that keeps its numbers a fixed number of times larger than it shows them', action: () => changeMultiplier(items) },
-      { label: 'Group', items: [
+      { label: tStr('caelbit.ctx.edit', null, 'Edit…'), shortcut: 'F2', disabled: !one, hint: '', action: () => openEntryEditor(one) },
+      { label: n > 1 ? tStr('caelbit.ctx.duplicate_many', { count: fmtInt(n) }, `Duplicate ${n} entries`) : tStr('caelbit.ctx.duplicate', null, 'Duplicate'), action: () => duplicateEntries(ids) },
+      { label: tStr('caelbit.ctx.value_type', null, 'Value type'), items: vtypes().map(([k, l]) => ({ label: l, checked: types.size === 1 && types.has(k), action: () => patchEntries(ids, { value_type: k }) })) },
+      { label: tStr('caelbit.ctx.show_hex', null, 'Show as hex'), checked: allHex, disabled: !allInts || anyMultiplied, hint: anyMultiplied ? tStr('caelbit.entry.show_hex_no_mult', null, 'An entry with a multiplier cannot be shown as hex') : '', title: tStr('caelbit.entry.show_hex_title', null, 'Values you type for this entry are also read as hex'), action: () => patchEntries(ids, { hex: !allHex }) },
+      { label: tStr('caelbit.ctx.multiplier', null, 'Multiplier…'), checked: !multipliers.has(null), disabled: !allNumbers, hint: '', action: () => changeMultiplier(items) },
+      { label: tStr('caelbit.ctx.group', null, 'Group'), items: [
         ...groups.map(g => ({ label: g, checked: cur.size === 1 && cur.has(g), action: () => patchEntries(ids, { group: g }) })),
         groups.length ? '-' : null,
-        { label: 'New group…', action: async () => {
-          const g = await promptBox({ title: 'New group', label: n > 1 ? `Name of the group for these ${n} entries:` : 'Name of the group:', placeholder: 'e.g. Camp resources', help: GROUP_PATH_HELP });
+        { label: tStr('caelbit.ctx.new_group', null, 'New group…'), action: async () => {
+          const g = await promptBox({
+            title: tStr('caelbit.entry.new_group_title', null, 'New group'),
+            label: n > 1
+              ? tStr('caelbit.entry.new_group_label_many', { count: fmtInt(n) }, `Name of the group for these ${n} entries:`)
+              : tStr('caelbit.entry.new_group_label_one', null, 'Name of the group:'),
+            help: groupPathHelp(),
+          });
           if (g) patchEntries(ids, { group: g });
         } },
-        { label: 'Remove from group', disabled: !items.some(e => e.entry.group), hint: 'Not in a group', action: () => patchEntries(ids, { group: '' }) },
+        { label: tStr('caelbit.ctx.remove_group', null, 'Remove from group'), disabled: !items.some(e => e.entry.group), hint: '', action: () => patchEntries(ids, { group: '' }) },
       ] },
       '-',
-      n >= 2 ? { label: 'Link as copies', disabled: !sameType || multipliers.size > 1, hint: sameType ? 'Only entries with the same multiplier can be linked' : 'Only entries of the same value type can be linked', title: 'One entry that writes to all of them at once', action: linkOrUnlink } : null,
-      copies.length ? { label: S.expanded.has(one.id) ? 'Hide copies' : 'Show copies', action: () => toggleExpanded(one.id) } : null,
-      copies.length ? { label: 'Unlink copies', action: linkOrUnlink } : null,
+      n >= 2 ? { label: tStr('caelbit.ctx.link_copies', null, 'Link as copies'), disabled: !sameType || multipliers.size > 1, hint: '', action: linkOrUnlink } : null,
+      copies.length ? { label: S.expanded.has(one.id) ? tStr('caelbit.ctx.hide_copies', null, 'Hide copies') : tStr('caelbit.ctx.show_copies', null, 'Show copies'), action: () => toggleExpanded(one.id) } : null,
+      copies.length ? { label: tStr('caelbit.ctx.unlink_copies', null, 'Unlink copies'), action: linkOrUnlink } : null,
       '-',
-      { label: 'Pointer scan for this address…', disabled: !one || !att || addr == null, hint: !one ? 'Select just one entry' : !att ? noProg : "The address can't be read right now", action: () => startPointerFor(addr, one.entry.type) },
-      { label: 'Copy', items: one ? [
-        { label: 'Address', disabled: addr == null, hint: "The address can't be read right now", action: () => copyText(hexA(addr), 'the address') },
-        { label: 'Address as written', title: exprOf(one.entry), action: () => copyText(exprOf(one.entry), 'the address') },
-        { label: 'Value', disabled: !v || v.value == null, hint: "The value can't be read right now", action: () => copyText(v.value, 'the value') },
-        { label: 'Name', action: () => copyText(one.entry.name, 'the name') },
+      { label: tStr('caelbit.ctx.pointer_scan', null, 'Pointer scan for this address…'), disabled: !one || !att || addr == null, hint: '', action: () => startPointerFor(addr, one.entry.type) },
+      { label: tStr('caelbit.ctx.copy', null, 'Copy'), items: one ? [
+        { label: copyAddrLabel, disabled: addr == null, hint: '', action: () => copyText(hexA(addr), copyAddrLabel) },
+        { label: tStr('caelbit.ctx.address_written', null, 'Address as written'), title: exprOf(one.entry), action: () => copyText(exprOf(one.entry), copyAddrLabel) },
+        { label: copyValLabel, disabled: !v || v.value == null, hint: '', action: () => copyText(v.value, copyValLabel) },
+        { label: copyNameLabel, action: () => copyText(one.entry.name, copyNameLabel) },
       ] : [
-        { label: 'Addresses', action: () => copyText(addrsOf().join('\n'), `${n} addresses`) },
-        { label: 'Values', action: () => copyText(valsOf().join('\n'), `${n} values`) },
-        { label: 'Names', action: () => copyText(items.map(e => e.entry.name).join('\n'), `${n} names`) },
+        { label: copyAddrsLabel, action: () => copyText(addrsOf().join('\n'), copyAddrsLabel) },
+        { label: copyValsLabel, action: () => copyText(valsOf().join('\n'), copyValsLabel) },
+        { label: copyNamesLabel, action: () => copyText(items.map(e => e.entry.name).join('\n'), copyNamesLabel) },
       ] },
       '-',
-      { label: 'Move up', disabled: !one, hint: 'Select just one entry', action: () => moveSelected(-1) },
-      { label: 'Move down', disabled: !one, hint: 'Select just one entry', action: () => moveSelected(1) },
-      { label: n > 1 ? `Delete ${n} entries` : 'Delete', shortcut: 'Del', danger: true, action: deleteSelectedEntries },
+      { label: tStr('caelbit.ctx.move_up', null, 'Move up'), disabled: !one, hint: '', action: () => moveSelected(-1) },
+      { label: tStr('caelbit.ctx.move_down', null, 'Move down'), disabled: !one, hint: '', action: () => moveSelected(1) },
+      { label: n > 1 ? tStr('caelbit.ctx.delete_many', { count: fmtInt(n) }, `Delete ${n} entries`) : tStr('caelbit.ctx.delete', null, 'Delete'), shortcut: 'Del', danger: true, action: deleteSelectedEntries },
     ];
   }
 
@@ -5555,32 +6216,36 @@
     const ids = idsInGroup(g);
     const att = !!S.attached, frozen = allFrozen(ids);
     const gone = att && !withoutGone(ids).length;
-    const hint = gone ? NONE_READ : 'Choose a program first';
+    const hint = gone ? noneReadText() : tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).');
     const collapsed = S.collapsed.has(g);
     const parts = groupParts(g);
     const own = parts[parts.length - 1]; // the name of this level
     const above = parts.slice(0, -1); // the groups it is inside
     return [
-      { label: 'Select all in group', action: () => {
-        // unfold it, and the groups inside it, so that everything selected can be seen
+      { label: tStr('caelbit.ctx.select_all_group', null, 'Select all in group'), action: () => {
         for (const c of [...S.collapsed]) if (inGroup(c, g)) S.collapsed.delete(c);
         S.entrySel = new Set(ids);
         foldChanged();
       } },
-      { label: frozen ? 'Unfreeze all in group' : 'Freeze all in group', disabled: (!att || gone) && !frozen, hint, action: () => setGroupFrozen(g, !frozen) },
-      { label: 'Set value for all in group…', disabled: !att || gone, hint, action: () => openSetValueDialog(ids) },
+      { label: frozen ? tStr('caelbit.ctx.unfreeze_all_group', null, 'Unfreeze all in group') : tStr('caelbit.ctx.freeze_all_group', null, 'Freeze all in group'), disabled: (!att || gone) && !frozen, hint, action: () => setGroupFrozen(g, !frozen) },
+      { label: tStr('caelbit.ctx.set_value_group', null, 'Set value for all in group…'), disabled: !att || gone, hint, action: () => openSetValueDialog(ids) },
       '-',
-      { label: 'Rename group…', action: async () => {
-        const name = await promptBox({ title: 'Rename group', label: 'New name for the group:', value: own, help: GROUP_PATH_HELP });
-        const to = groupParts(name); // more than one part puts the group inside another one
+      { label: tStr('caelbit.ctx.rename_group', null, 'Rename group…'), action: async () => {
+        const name = await promptBox({
+          title: tStr('caelbit.entry.rename_group_title', null, 'Rename group'),
+          label: tStr('caelbit.entry.rename_group_label', null, 'New name for the group:'),
+          value: own,
+          help: groupPathHelp(),
+        });
+        const to = groupParts(name);
         if (!to.length || groupKey(to) === own) return;
         moveGroup(g, [...above, ...to], true);
       } },
-      { label: 'Ungroup (keep the entries)', action: () => moveGroup(g, above, false) },
+      { label: tStr('caelbit.ctx.ungroup', null, 'Ungroup (keep the entries)'), action: () => moveGroup(g, above, false) },
       '-',
-      { label: collapsed ? 'Expand' : 'Collapse', action: () => toggleFold(g) },
-      { label: 'Collapse all groups', action: () => setAllGroups(true) },
-      { label: 'Expand all groups', action: () => setAllGroups(false) },
+      { label: collapsed ? tStr('caelbit.ctx.expand', null, 'Expand') : tStr('caelbit.ctx.collapse', null, 'Collapse'), action: () => toggleFold(g) },
+      { label: tStr('caelbit.ctx.collapse_all', null, 'Collapse all groups'), action: () => setAllGroups(true) },
+      { label: tStr('caelbit.ctx.expand_all', null, 'Expand all groups'), action: () => setAllGroups(false) },
     ];
   }
 
@@ -5590,14 +6255,16 @@
     const expr = (item.entry.copies || [])[k];
     const pv = S.vals.get(id);
     const cv = pv && pv.copies ? pv.copies[k] : null;
+    const copyAddrLabel = tStr('caelbit.ctx.address', null, 'Address');
+    const copyValLabel = tStr('caelbit.ctx.value', null, 'Value');
     return [
-      { label: 'Copy address', action: () => copyText(cv && cv.addr != null ? hexA(cv.addr) : expr, 'the address') },
-      { label: 'Copy value', disabled: !cv || cv.value == null, hint: "The value can't be read right now", action: () => copyText(cv.value, 'the value') },
-      { label: 'Browse memory here', disabled: !cv || cv.addr == null, hint: "The address can't be read right now", action: () => openMemory(cv.addr, item.entry.type) },
+      { label: copyAddrLabel, action: () => copyText(cv && cv.addr != null ? hexA(cv.addr) : expr, copyAddrLabel) },
+      { label: copyValLabel, disabled: !cv || cv.value == null, hint: '', action: () => copyText(cv.value, copyValLabel) },
+      { label: tStr('caelbit.ctx.browse_mem', null, 'Browse memory here'), disabled: !cv || cv.addr == null, hint: '', action: () => openMemory(cv.addr, item.entry.type) },
       '-',
-      { label: 'Make this the main copy', title: 'The value shown (and frozen) is read from the main copy', disabled: !!item.entry.pattern, hint: 'The main place is found with a byte pattern, so it stays the main one', action: () => copyRowAction(id, k, 'make_main') },
-      { label: 'Split off as its own entry', action: () => copyRowAction(id, k, 'split') },
-      { label: 'Remove this copy', danger: true, action: () => copyRowAction(id, k, 'remove') },
+      { label: tStr('caelbit.ctx.make_main_copy', null, 'Make this the main copy'), disabled: !!item.entry.pattern, hint: '', action: () => copyRowAction(id, k, 'make_main') },
+      { label: tStr('caelbit.ctx.split_copy', null, 'Split off as its own entry'), action: () => copyRowAction(id, k, 'split') },
+      { label: tStr('caelbit.ctx.remove_copy', null, 'Remove this copy'), danger: true, action: () => copyRowAction(id, k, 'remove') },
     ];
   }
 
@@ -5605,46 +6272,49 @@
     const has = !!(S.table && S.table.entries.length);
     const groups = groupNames().length > 0;
     return [
-      { label: 'Add address manually…', action: () => openEntryEditor(null) },
-      { label: 'Select all', shortcut: 'Ctrl+A', disabled: !has, hint: 'The table is empty', action: selectAllEntries },
+      { label: tStr('caelbit.ctx.add_manually', null, 'Add address manually…'), action: () => openEntryEditor(null) },
+      { label: tStr('caelbit.ctx.select_all', null, 'Select all'), shortcut: 'Ctrl+A', disabled: !has, hint: '', action: selectAllEntries },
       '-',
-      { label: 'Collapse all groups', disabled: !groups, hint: 'No groups yet', action: () => setAllGroups(true) },
-      { label: 'Expand all groups', disabled: !groups, hint: 'No groups yet', action: () => setAllGroups(false) },
+      { label: tStr('caelbit.ctx.collapse_all', null, 'Collapse all groups'), disabled: !groups, hint: '', action: () => setAllGroups(true) },
+      { label: tStr('caelbit.ctx.expand_all', null, 'Expand all groups'), disabled: !groups, hint: '', action: () => setAllGroups(false) },
       '-',
-      { label: 'Readme', disabled: !(S.table && S.table.readme), hint: 'This table has no readme', action: () => openReadme(null) },
+      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !(S.table && S.table.readme), hint: '', action: () => openReadme(null) },
     ];
   }
 
   function resultMenuItems(addrs) {
     const n = addrs.length;
     const rows = S.res.rows.filter(r => addrs.includes(r.addr));
+    const addrLabel = n > 1 ? tStr('caelbit.ctx.addresses', null, 'Addresses') : tStr('caelbit.ctx.address', null, 'Address');
+    const valLabel = n > 1 ? tStr('caelbit.ctx.values', null, 'Values') : tStr('caelbit.ctx.value', null, 'Value');
     return [
-      { label: n > 1 ? `Add ${n} to table` : 'Add to table', shortcut: n === 1 ? 'Double-click' : '', action: () => addResultsToTable(addrs) },
-      { label: 'Add as copies (one entry)', disabled: n < 2, hint: 'Select two or more results that hold the same value', action: () => addResultsAsCopies(addrs) },
-      { label: n > 1 ? `Change value of ${n} addresses…` : 'Change value…', disabled: !S.attached, hint: 'Choose a program first', action: () => changeResultValues(addrs) },
-      { label: 'Pointer scan for this address…', disabled: n !== 1, hint: 'Select just one result', action: () => startPointerFor(addrs[0], S.scanVt) },
-      { label: 'Browse memory here', disabled: n !== 1, hint: 'Select just one result', action: () => openMemory(addrs[0], S.scanVt) },
+      { label: n > 1 ? tStr('caelbit.ctx.add_many_to_table', { count: fmtInt(n) }, `Add ${n} to table`) : tStr('caelbit.ctx.add_to_table', null, 'Add to table'), shortcut: n === 1 ? 'Double-click' : '', action: () => addResultsToTable(addrs) },
+      { label: tStr('caelbit.ctx.add_as_copies', null, 'Add as copies (one entry)'), disabled: n < 2, hint: '', action: () => addResultsAsCopies(addrs) },
+      { label: n > 1 ? tStr('caelbit.ctx.change_value_many', { count: fmtInt(n) }, `Change value of ${n} addresses…`) : tStr('caelbit.ctx.change_value', null, 'Change value…'), disabled: !S.attached, hint: '', action: () => changeResultValues(addrs) },
+      { label: tStr('caelbit.ctx.pointer_scan', null, 'Pointer scan for this address…'), disabled: n !== 1, hint: '', action: () => startPointerFor(addrs[0], S.scanVt) },
+      { label: tStr('caelbit.ctx.browse_mem', null, 'Browse memory here'), disabled: n !== 1, hint: '', action: () => openMemory(addrs[0], S.scanVt) },
       '-',
-      { label: 'Copy', items: [
-        { label: n > 1 ? 'Addresses' : 'Address', action: () => copyText(addrs.map(hexA).join('\n'), n > 1 ? `${n} addresses` : 'the address') },
-        { label: n > 1 ? 'Values' : 'Value', action: () => copyText(rows.map(r => r.value ?? '').join('\n'), n > 1 ? `${n} values` : 'the value') },
-        { label: 'Address and value', action: () => copyText(rows.map(r => `${hexA(r.addr)}\t${r.value ?? ''}`).join('\n'), n > 1 ? `${n} rows` : 'the row') },
+      { label: tStr('caelbit.ctx.copy', null, 'Copy'), items: [
+        { label: addrLabel, action: () => copyText(addrs.map(hexA).join('\n'), addrLabel) },
+        { label: valLabel, action: () => copyText(rows.map(r => r.value ?? '').join('\n'), valLabel) },
+        { label: `${tStr('caelbit.ctx.address', null, 'Address')} + ${tStr('caelbit.ctx.value', null, 'Value')}`, action: () => copyText(rows.map(r => `${hexA(r.addr)}\t${r.value ?? ''}`).join('\n'), `${addrLabel} + ${valLabel}`) },
       ] },
       '-',
-      { label: 'Select all on this page', action: () => { S.res.rows.forEach(r => { S.res.sel.add(r.addr); }); updateResultSel(); } },
+      { label: tStr('caelbit.ctx.select_all_page', null, 'Select all on this page'), action: () => { S.res.rows.forEach(r => { S.res.sel.add(r.addr); }); updateResultSel(); } },
     ];
   }
 
   function pointerMenuItems(row) {
     const expr = chainExpr(row.base, row.offsets);
+    const copyAddrLabel = tStr('caelbit.ctx.address', null, 'Address');
     return [
-      { label: 'Add to table', action: () => addPointerToTable(row.index, S.ptrTarget) },
-      { label: 'Browse memory where it points', disabled: row.points_to == null, hint: "It can't be followed right now", action: () => openMemory(row.points_to, S.ptrVt) },
+      { label: tStr('caelbit.ctx.add_to_table', null, 'Add to table'), action: () => addPointerToTable(row.index, S.ptrTarget) },
+      { label: tStr('caelbit.ctx.browse_mem_target', null, 'Browse memory where it points'), disabled: row.points_to == null, hint: '', action: () => openMemory(row.points_to, S.ptrVt) },
       '-',
-      { label: 'Copy', items: [
-        { label: 'Address as written', title: expr, action: () => copyText(expr, 'the address') },
-        { label: 'Where it points now', disabled: row.points_to == null, hint: "It can't be followed right now", action: () => copyText(hexA(row.points_to), 'the address') },
-        { label: 'Starting point', action: () => copyText(row.base, 'the starting point') },
+      { label: tStr('caelbit.ctx.copy', null, 'Copy'), items: [
+        { label: tStr('caelbit.ctx.address_written', null, 'Address as written'), title: expr, action: () => copyText(expr, copyAddrLabel) },
+        { label: tStr('caelbit.pointer.col_points_to', null, 'Points to'), disabled: row.points_to == null, hint: '', action: () => copyText(hexA(row.points_to), copyAddrLabel) },
+        { label: tStr('caelbit.ctx.starting_point', null, 'Starting point'), action: () => copyText(row.base, tStr('caelbit.ctx.starting_point', null, 'Starting point')) },
       ] },
     ];
   }
@@ -5653,22 +6323,22 @@
     const sel = String(window.getSelection() || '').trim();
     const text = l => $$('span', l).map(x => x.textContent).join('  ');
     return [
-      sel ? { label: 'Copy selected text', action: () => copyText(sel, 'the selected text') } : null,
-      line ? { label: 'Copy this line', action: () => copyText(text(line), 'the line') } : null,
-      { label: 'Copy all lines', disabled: !$$('.log-line').length, hint: 'The log is empty', action: () => copyText($$('.log-line').map(text).join('\n'), 'the log') },
+      sel ? { label: tStr('caelbit.ctx.copy_selected_text', null, 'Copy selected text'), action: () => copyText(sel, tStr('caelbit.ctx.copy_selected_text', null, 'Copy selected text')) } : null,
+      line ? { label: tStr('caelbit.ctx.copy_line', null, 'Copy this line'), action: () => copyText(text(line), tStr('caelbit.ctx.copy_line', null, 'Copy this line')) } : null,
+      { label: tStr('caelbit.ctx.copy_all_lines', null, 'Copy all lines'), disabled: !$$('.log-line').length, hint: '', action: () => copyText($$('.log-line').map(text).join('\n'), tStr('caelbit.ctx.copy_all_lines', null, 'Copy all lines')) },
       '-',
-      { label: 'Clear view', action: () => $('#log-list').replaceChildren() },
+      { label: tStr('caelbit.ctx.clear_view', null, 'Clear view'), action: () => $('#log-list').replaceChildren() },
     ];
   }
 
   function extMenuItems(x) {
     return [
-      { label: x.enabled ? 'Turn off' : 'Turn on', action: () => extEnable(x, !x.enabled) },
-      { label: 'Reload', disabled: !x.enabled, hint: 'Turn it on first', action: () => extReload(x) },
-      { label: 'Readme', disabled: !x.readme, hint: 'This extension has no readme', action: () => openReadme(x.index) },
-      { label: 'Copy file path', action: () => copyText(x.path, 'the path') },
+      { label: x.enabled ? tStr('caelbit.ext.turn_off', null, 'Turn off') : tStr('caelbit.ext.turn_on', null, 'Turn on'), action: () => extEnable(x, !x.enabled) },
+      { label: tStr('caelbit.ext.reload', null, 'Reload'), disabled: !x.enabled, hint: '', action: () => extReload(x) },
+      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !x.readme, hint: '', action: () => openReadme(x.index) },
+      { label: tStr('caelbit.ctx.copy_file_path', null, 'Copy file path'), action: () => copyText(x.path, tStr('caelbit.ctx.copy_file_path', null, 'Copy file path')) },
       '-',
-      { label: 'Remove from table', danger: true, action: () => removeExt(x) },
+      { label: tStr('caelbit.ctx.remove_from_table', null, 'Remove from table'), danger: true, action: () => removeExt(x) },
     ];
   }
 
@@ -5682,10 +6352,10 @@
     S.lastArea = 'table';
     if (copyRow) {
       const k = Number(copyRow.dataset.k);
-      openMenu(e.clientX, e.clientY, copyRowMenuItems(Number(copyRow.dataset.parent), k), `Copy ${k + 1}`);
+      openMenu(e.clientX, e.clientY, copyRowMenuItems(Number(copyRow.dataset.parent), k), tStr('caelbit.table.copy_label', { index: fmtInt(k + 1) }, `copy ${k + 1}`));
       return;
     }
-    if (gr) { openMenu(e.clientX, e.clientY, groupMenuItems(gr.dataset.group), `Group: ${gr.dataset.group}`); return; }
+    if (gr) { openMenu(e.clientX, e.clientY, groupMenuItems(gr.dataset.group), `${tStr('caelbit.ctx.group', null, 'Group')}: ${gr.dataset.group}`); return; }
     const id = Number(tr.dataset.id);
     if (!S.entrySel.has(id)) {
       S.entrySel = new Set([id]);
@@ -5698,7 +6368,7 @@
   function openEntryMenuAt(x, y) {
     const ids = [...S.entrySel];
     const first = S.table.entries.find(it => it.id === ids[0]);
-    openMenu(x, y, entryMenuItems(ids), ids.length > 1 ? `${ids.length} entries` : (first ? first.entry.name : ''));
+    openMenu(x, y, entryMenuItems(ids), ids.length > 1 ? tCount('caelbit.count.entries', ids.length) : (first ? first.entry.name : ''));
   }
 
   function onResultContext(e) {
@@ -5718,7 +6388,7 @@
   function openResultMenuAt(x, y) {
     const addrs = S.res.rows.map(r => r.addr).filter(a => S.res.sel.has(a));
     if (!addrs.length) return;
-    openMenu(x, y, resultMenuItems(addrs), addrs.length > 1 ? `${addrs.length} results` : hexA(addrs[0]));
+    openMenu(x, y, resultMenuItems(addrs), addrs.length > 1 ? tCount('caelbit.count.results', addrs.length) : hexA(addrs[0]));
   }
 
   /** Shift+F10 or the Menu key: the menu for the selected rows, next to the first one. */
@@ -5737,12 +6407,16 @@
   }
 
   // ------------------------------------------------------------------ tabs
-  const TAB_NAMES = {
-    table: 'Table',
-    ext: 'Extensions',
-    pointer: 'Pointer scan',
-    mem: 'Memory',
-    log: 'Log',
+  const tabLabel = id => {
+    const map = {
+      table: ['caelbit.tabs.table', 'Table'],
+      ext: ['caelbit.tabs.extensions', 'Extensions'],
+      pointer: ['caelbit.tabs.pointer_scan', 'Pointer scan'],
+      mem: ['caelbit.tabs.memory', 'Memory'],
+      log: ['caelbit.tabs.log', 'Log'],
+    };
+    const pair = map[id];
+    return pair ? tStr(pair[0], null, pair[1]) : '';
   };
 
   function switchTab(name, { focusTab = false, quiet = false } = {}) {
@@ -5756,7 +6430,8 @@
       if (active && focusTab) t.focus();
     }
     for (const b of $$('.tab-body')) show(b, b.id === 'tab-' + name);
-    if (!quiet && TAB_NAMES[name]) announce(`${TAB_NAMES[name]} tab`);
+    const label = tabLabel(name);
+    if (!quiet && label) announce(tStr('caelbit.tabs.announced', { tab: label }, `${label} tab`));
     if (name === 'log') {
       S.unseen = { warn: 0, error: 0 };
       showUnseen();
@@ -5780,23 +6455,23 @@
       window.CaelUI.openMenuPopover({
         kind,
         anchorId,
-        ariaLabel: 'File menu',
+        ariaLabel: tStr('caelbit.menu.file_aria', null, 'File menu'),
         focusFirst,
         items: [
-          { id: 'menu-file-new', label: 'New Table', shortcut: 'Ctrl+N', shortcutAria: 'Control+N', onClick: tableNew },
-          { id: 'menu-file-open', label: 'Open Table…', shortcut: 'Ctrl+O', shortcutAria: 'Control+O', onClick: tableOpen },
-          { id: 'menu-file-save', label: 'Save', shortcut: 'Ctrl+S', shortcutAria: 'Control+S', onClick: () => tableSave(false) },
-          { id: 'menu-file-saveas-toml', label: 'Save As Table (.toml)…', shortcut: 'Ctrl+Shift+S', shortcutAria: 'Control+Shift+S', onClick: () => tableSave(true, 'table') },
-          { id: 'menu-file-saveas-zip', label: 'Save As One-File Package (.zip)…', onClick: () => tableSave(true, 'one_file') },
+          { id: 'menu-file-new', label: tStr('caelbit.menu.new_table', null, 'New Table'), shortcut: 'Ctrl+N', shortcutAria: 'Control+N', onClick: tableNew },
+          { id: 'menu-file-open', label: tStr('caelbit.menu.open_table', null, 'Open Table…'), shortcut: 'Ctrl+O', shortcutAria: 'Control+O', onClick: tableOpen },
+          { id: 'menu-file-save', label: tStr('caelbit.menu.save', null, 'Save'), shortcut: 'Ctrl+S', shortcutAria: 'Control+S', onClick: () => tableSave(false) },
+          { id: 'menu-file-saveas-toml', label: tStr('caelbit.menu.save_as_toml', null, 'Save As Table (.toml)…'), shortcut: 'Ctrl+Shift+S', shortcutAria: 'Control+Shift+S', onClick: () => tableSave(true, 'table') },
+          { id: 'menu-file-saveas-zip', label: tStr('caelbit.menu.save_as_zip', null, 'Save As One-File Package (.zip)…'), onClick: () => tableSave(true, 'one_file') },
           { type: 'divider' },
-          { id: 'menu-file-import', label: 'Import .CT…', onClick: ctImport },
-          { id: 'menu-file-info', label: 'Table Info & Notes…', restoreFocus: false, onClick: openTableInfo },
-          { id: 'menu-file-readme', label: 'Table Readme', disabled: !(S.table && S.table.readme), restoreFocus: false, onClick: () => openReadme(null) },
+          { id: 'menu-file-import', label: tStr('caelbit.menu.import_ct', null, 'Import .CT…'), onClick: ctImport },
+          { id: 'menu-file-info', label: tStr('caelbit.menu.table_info', null, 'Table Info & Notes…'), restoreFocus: false, onClick: openTableInfo },
+          { id: 'menu-file-readme', label: tStr('caelbit.menu.table_readme', null, 'Table Readme'), disabled: !(S.table && S.table.readme), restoreFocus: false, onClick: () => openReadme(null) },
           { type: 'divider' },
-          { id: 'menu-file-proc', label: 'Choose Program…', restoreFocus: false, onClick: () => openProcPicker() },
-          { id: 'menu-file-detach', label: 'Detach from Program', disabled: !S.attached, onClick: detachProc },
+          { id: 'menu-file-proc', label: tStr('caelbit.menu.choose_program', null, 'Choose Program…'), restoreFocus: false, onClick: () => openProcPicker() },
+          { id: 'menu-file-detach', label: tStr('caelbit.menu.detach_program', null, 'Detach from Program'), disabled: !S.attached, onClick: detachProc },
           { type: 'divider' },
-          { id: 'menu-file-prefs', label: 'Preferences…', shortcut: 'Ctrl+,', shortcutAria: 'Control+,', restoreFocus: false, onClick: () => openSettings() },
+          { id: 'menu-file-prefs', label: tStr('caelbit.menu.preferences', null, 'Preferences…'), shortcut: 'Ctrl+,', shortcutAria: 'Control+,', restoreFocus: false, onClick: () => openSettings() },
         ],
       });
       return;
@@ -5807,18 +6482,18 @@
       window.CaelUI.openMenuPopover({
         kind,
         anchorId,
-        ariaLabel: 'Edit menu',
+        ariaLabel: tStr('caelbit.menu.edit_aria', null, 'Edit menu'),
         focusFirst,
         items: [
-          { id: 'menu-edit-add', label: 'Add Entry Manually…', restoreFocus: false, onClick: () => { switchTab('table'); $('#btn-entry-add').click(); } },
-          { id: 'menu-edit-entry', label: 'Edit Selected Entry…', disabled: S.entrySel.size !== 1, restoreFocus: false, onClick: () => { switchTab('table'); editSelected(); } },
-          { id: 'menu-edit-set', label: 'Set Value…', disabled: S.entrySel.size === 0, restoreFocus: false, onClick: () => { switchTab('table'); openSetValueDialog([...S.entrySel]); } },
-          { id: 'menu-edit-del', label: 'Delete Selected', disabled: S.entrySel.size === 0, onClick: () => { switchTab('table'); deleteSelectedEntries(); } },
+          { id: 'menu-edit-add', label: tStr('caelbit.menu.add_entry_manually', null, 'Add Entry Manually…'), restoreFocus: false, onClick: () => { switchTab('table'); $('#btn-entry-add').click(); } },
+          { id: 'menu-edit-entry', label: tStr('caelbit.menu.edit_selected_entry', null, 'Edit Selected Entry…'), disabled: S.entrySel.size !== 1, restoreFocus: false, onClick: () => { switchTab('table'); editSelected(); } },
+          { id: 'menu-edit-set', label: tStr('caelbit.menu.set_value', null, 'Set Value…'), disabled: S.entrySel.size === 0, restoreFocus: false, onClick: () => { switchTab('table'); openSetValueDialog([...S.entrySel]); } },
+          { id: 'menu-edit-del', label: tStr('caelbit.menu.delete_selected', null, 'Delete Selected'), disabled: S.entrySel.size === 0, onClick: () => { switchTab('table'); deleteSelectedEntries(); } },
           { type: 'divider' },
-          { id: 'menu-edit-undo-scan', label: 'Undo Scan', disabled: !undoBtn || undoBtn.classList.contains('hidden'), onClick: undoScan },
-          { id: 'menu-edit-reset-scan', label: 'New Scan', disabled: !resetBtn || resetBtn.classList.contains('hidden'), onClick: resetScan },
+          { id: 'menu-edit-undo-scan', label: tStr('caelbit.menu.undo_scan', null, 'Undo Scan'), disabled: !undoBtn || undoBtn.classList.contains('hidden'), onClick: undoScan },
+          { id: 'menu-edit-reset-scan', label: tStr('caelbit.menu.new_scan', null, 'New Scan'), disabled: !resetBtn || resetBtn.classList.contains('hidden'), onClick: resetScan },
           { type: 'divider' },
-          { id: 'menu-edit-columns', label: 'Table Columns…', restoreFocus: false, onClick: () => { switchTab('table'); $('#btn-columns').click(); } },
+          { id: 'menu-edit-columns', label: tStr('caelbit.menu.table_columns', null, 'Table Columns…'), restoreFocus: false, onClick: () => { switchTab('table'); $('#btn-columns').click(); } },
         ],
       });
       return;
@@ -5828,25 +6503,25 @@
       window.CaelUI.openMenuPopover({
         kind,
         anchorId,
-        ariaLabel: 'View menu',
+        ariaLabel: tStr('caelbit.menu.view_aria', null, 'View menu'),
         focusFirst,
         items: [
-          { type: 'section', label: 'Workspace' },
-          { id: 'menu-view-tab-table', label: 'Table', role: 'menuitemradio', checked: S.tab === 'table', onClick: () => switchTab('table') },
-          { id: 'menu-view-tab-ext', label: 'Extensions', role: 'menuitemradio', checked: S.tab === 'ext', onClick: () => switchTab('ext') },
-          { id: 'menu-view-tab-pointer', label: 'Pointer Scan', role: 'menuitemradio', checked: S.tab === 'pointer', onClick: () => switchTab('pointer') },
-          { id: 'menu-view-tab-mem', label: 'Memory', role: 'menuitemradio', checked: S.tab === 'mem', onClick: () => switchTab('mem') },
-          { id: 'menu-view-tab-log', label: 'Log', role: 'menuitemradio', checked: S.tab === 'log', onClick: () => switchTab('log') },
+          { type: 'section', label: tStr('caelbit.menu.workspace_section', null, 'Workspace') },
+          { id: 'menu-view-tab-table', label: tabLabel('table'), role: 'menuitemradio', checked: S.tab === 'table', onClick: () => switchTab('table') },
+          { id: 'menu-view-tab-ext', label: tabLabel('ext'), role: 'menuitemradio', checked: S.tab === 'ext', onClick: () => switchTab('ext') },
+          { id: 'menu-view-tab-pointer', label: tabLabel('pointer'), role: 'menuitemradio', checked: S.tab === 'pointer', onClick: () => switchTab('pointer') },
+          { id: 'menu-view-tab-mem', label: tabLabel('mem'), role: 'menuitemradio', checked: S.tab === 'mem', onClick: () => switchTab('mem') },
+          { id: 'menu-view-tab-log', label: tabLabel('log'), role: 'menuitemradio', checked: S.tab === 'log', onClick: () => switchTab('log') },
           { type: 'divider' },
-          { id: 'menu-view-refresh', label: 'Refresh Values', shortcut: 'Ctrl+R', shortcutAria: 'Control+R', onClick: refreshValuesWithSpin },
+          { id: 'menu-view-refresh', label: tStr('caelbit.menu.refresh_values', null, 'Refresh Values'), shortcut: 'Ctrl+R', shortcutAria: 'Control+R', onClick: refreshValuesWithSpin },
           { type: 'divider' },
-          { type: 'section', label: 'Theme' },
-          { id: 'menu-view-theme-system', label: 'System', role: 'menuitemradio', checked: mode === 'system', onClick: () => applyAndSaveThemeMode('system') },
-          { id: 'menu-view-theme-light', label: 'Light', role: 'menuitemradio', checked: mode === 'light', onClick: () => applyAndSaveThemeMode('light') },
-          { id: 'menu-view-theme-dark', label: 'Dark', role: 'menuitemradio', checked: mode === 'dark', onClick: () => applyAndSaveThemeMode('dark') },
+          { type: 'section', label: tStr('caelbit.menu.theme_section', null, 'Theme') },
+          { id: 'menu-view-theme-system', label: themeLabel('system'), role: 'menuitemradio', checked: mode === 'system', onClick: () => applyAndSaveThemeMode('system') },
+          { id: 'menu-view-theme-light', label: themeLabel('light'), role: 'menuitemradio', checked: mode === 'light', onClick: () => applyAndSaveThemeMode('light') },
+          { id: 'menu-view-theme-dark', label: themeLabel('dark'), role: 'menuitemradio', checked: mode === 'dark', onClick: () => applyAndSaveThemeMode('dark') },
           { type: 'divider' },
-          { id: 'menu-view-pin', label: 'Always on Top', role: 'menuitemcheckbox', checked: S.onTop, shortcut: 'Ctrl+Shift+P', shortcutAria: 'Control+Shift+P', onClick: toggleOnTop },
-          { id: 'menu-view-fullscreen', label: 'Toggle Fullscreen', shortcut: 'F11', shortcutAria: 'F11', onClick: toggleFullscreen },
+          { id: 'menu-view-pin', label: tStr('caelbit.menu.always_on_top', null, 'Always on Top'), role: 'menuitemcheckbox', checked: S.onTop, shortcut: 'Ctrl+Shift+P', shortcutAria: 'Control+Shift+P', onClick: toggleOnTop },
+          { id: 'menu-view-fullscreen', label: tStr('caelbit.menu.toggle_fullscreen', null, 'Toggle Fullscreen'), shortcut: 'F11', shortcutAria: 'F11', onClick: toggleFullscreen },
         ],
       });
     }
@@ -5859,20 +6534,20 @@
       id: 'btn-table-info',
       type: 'button',
       class: 'tb-btn table-name',
-      title: 'Table name, game, version and notes',
+      title: tStr('caelbit.toolbar.table_name_title', null, 'Table name, game, version and notes'),
       onclick: openTableInfo,
     },
-      h('span', { id: 'table-name', text: neutralizeBidi(S.tableName || 'Untitled table') }),
+      h('span', { id: 'table-name', text: neutralizeBidi(S.tableName || tStr('caelbit.table.untitled', null, 'Untitled table')) }),
       h('span', {
         id: 'table-version',
         class: `table-version${S.tableVersion ? '' : ' hidden'}`,
-        title: "The table's version",
+        title: tStr('caelbit.toolbar.table_version_title', null, "The table's version"),
         text: S.tableVersion ? `· v${S.tableVersion}` : '',
       }),
       h('span', {
         id: 'dirty-dot',
         class: `dirty${S.dirty ? '' : ' hidden'}`,
-        title: 'Unsaved changes',
+        title: tStr('caelbit.toolbar.unsaved_changes', null, 'Unsaved changes'),
         text: '●',
       }),
     );
@@ -5880,17 +6555,17 @@
       id: 'btn-table-readme',
       type: 'button',
       class: `tb-btn${S.hasReadme ? '' : ' hidden'}`,
-      title: 'How this table is used: its readme',
-      text: 'Readme',
+      title: tStr('caelbit.toolbar.readme_title', null, 'How this table is used: its readme'),
+      text: tStr('caelbit.toolbar.readme', null, 'Readme'),
       onclick: () => openReadme(null),
     });
     const sep = h('span', { class: 'tb-sep', 'aria-hidden': 'true' });
 
     window.CaelUI.renderStandardToolbar(toolbarEl, {
       menus: [
-        { id: 'file', kind: 'file', label: 'File', title: 'File menu' },
-        { id: 'edit', kind: 'edit', label: 'Edit', title: 'Edit menu' },
-        { id: 'view', kind: 'view', label: 'View', title: 'View menu' },
+        { id: 'file', kind: 'file', label: tStr('caelbit.toolbar.file', null, 'File'), title: tStr('caelbit.menu.file_aria', null, 'File menu') },
+        { id: 'edit', kind: 'edit', label: tStr('caelbit.toolbar.edit', null, 'Edit'), title: tStr('caelbit.menu.edit_aria', null, 'Edit menu') },
+        { id: 'view', kind: 'view', label: tStr('caelbit.toolbar.view', null, 'View'), title: tStr('caelbit.menu.view_aria', null, 'View menu') },
       ],
       onOpenMenu: openToolbarMenu,
       onCommands: () => openCommandPalette(),
@@ -5910,8 +6585,8 @@
     const pin = $('#btn-pin');
     if (pin) {
       const title = S.onTop
-        ? 'CaelBit stays on top of other windows. Click to let go.'
-        : 'Keep CaelBit on top of other windows, also of a game that runs in a window or in borderless full screen';
+        ? tStr('caelbit.toolbar.pin_on_title', null, 'CaelBit stays on top of other windows. Click to let go.')
+        : tStr('caelbit.toolbar.pin_off_title', null, 'Keep CaelBit on top of other windows, including games in windowed or borderless full screen mode');
       pin.setAttribute('aria-pressed', String(!!S.onTop));
       pin.setAttribute('aria-label', title);
       pin.title = title;
@@ -5922,21 +6597,25 @@
     const on = !S.onTop;
     try { await invoke('window_on_top', { on }); } catch (e) { fail(e); return; }
     showOnTop(on);
-    announce(on ? 'Always on top enabled.' : 'Always on top disabled.');
+    announce(on
+      ? tStr('caelbit.dialog.status_pin_on', null, 'Always on top enabled.')
+      : tStr('caelbit.dialog.status_pin_off', null, 'Always on top disabled.'));
   }
 
   async function toggleFullscreen() {
+    const onMsg = tStr('caelbit.dialog.status_fullscreen_on', null, 'Fullscreen enabled.');
+    const offMsg = tStr('caelbit.dialog.status_fullscreen_off', null, 'Fullscreen disabled.');
     try {
       const on = await invoke('window_toggle_fullscreen');
-      announce(on ? 'Fullscreen enabled.' : 'Fullscreen disabled.');
+      announce(on ? onMsg : offMsg);
     } catch {
       try {
         if (!document.fullscreenElement) {
           await document.documentElement.requestFullscreen();
-          announce('Fullscreen enabled.');
+          announce(onMsg);
         } else {
           await document.exitFullscreen();
-          announce('Fullscreen disabled.');
+          announce(offMsg);
         }
       } catch (err) { fail(err); }
     }
@@ -6031,7 +6710,12 @@
     $('#btn-ptr-cancel').addEventListener('click', () => invoke('job_cancel').catch(fail));
     $('#btn-ptr-clear').addEventListener('click', async () => {
       const tok = S.stateToken;
-      if (!(await confirmBox('Clear pointer results', 'Forget all pointer chains found so far?', 'Clear', true)) || S.stateToken !== tok) return;
+      if (!(await confirmBox(
+        tStr('caelbit.pointer.clear_title', null, 'Clear pointer results'),
+        tStr('caelbit.pointer.clear_msg', null, 'Forget all pointer chains found so far?'),
+        tStr('caelbit.pointer.clear_btn', null, 'Clear'),
+        true,
+      )) || S.stateToken !== tok) return;
       try { await invoke('pointer_clear'); bumpStateToken(); S.ptr.page = 0; loadPointers(); } catch (e) { fail(e); }
     });
     $('#ptr-prev').addEventListener('click', () => { if (S.ptr.page > 0) { S.ptr.page--; loadPointers(); } });
@@ -6138,8 +6822,12 @@
     T.event.listen('file-drop-rejected', ev => {
       const p = (ev && ev.payload) || {};
       const name = neutralizeBidi(p.name || 'file');
-      const reason = neutralizeBidi(p.reason || 'This file type is not supported.');
-      showErrorDialog("Can't open dropped file", `CaelBit couldn't open "${name}".`, reason);
+      const reason = neutralizeBidi(p.reason || tStr('caelbit.dialog.drop_reject_default', null, 'This file type is not supported.'));
+      showErrorDialog(
+        tStr('caelbit.dialog.drop_reject_title', null, "Can't open dropped file"),
+        tStr('caelbit.dialog.drop_err_msg', { name }, `CaelBit couldn't open "${name}".`),
+        reason,
+      );
     });
     T.event.listen('file-dropped', async ev => {
       const p = ev && ev.payload;
@@ -6147,12 +6835,12 @@
       const discard = () => invoke('drop_discard', { token: p.token }).catch(() => {});
       if (S.modalOpen) {
         discard();
-        toast('Close the open dialog before dropping a file.', 'info', 4000);
+        toast(tStr('caelbit.dialog.drop_dialog_open', null, 'Close the open dialog before dropping a file.'), 'info', 4000);
         return;
       }
       const tok = S.stateToken;
       if (p.kind === 'table' && !(await guardDirty())) { discard(); return; }
-      if (p.kind === 'pointers' && !(await guardPointers('Opening dropped pointer results'))) { discard(); return; }
+      if (p.kind === 'pointers' && !(await guardPointers(tStr('caelbit.pointer.open', null, 'Open results…')))) { discard(); return; }
       if (S.stateToken !== tok) { discard(); return; }
       try {
         const res = await invoke('drop_accept', { token: p.token });
@@ -6166,7 +6854,11 @@
           afterPointersOpened(res.pointers);
         }
       } catch (e) {
-        showErrorDialog("Couldn't open dropped file", `CaelBit couldn't open "${neutralizeBidi(p.name || 'file')}".`, errText(e));
+        showErrorDialog(
+          tStr('caelbit.dialog.drop_err_title', null, "Couldn't open dropped file"),
+          tStr('caelbit.dialog.drop_err_msg', { name: neutralizeBidi(p.name || 'file') }, `CaelBit couldn't open "${neutralizeBidi(p.name || 'file')}".`),
+          errText(e),
+        );
       }
     });
     const mqDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
@@ -6192,17 +6884,21 @@
       const ptrDirty = st ? st.pointer_dirty : S.ptrDirty;
       if (!tableDirty && !ptrDirty) { invoke('app_quit'); return; }
       const what = [];
-      if (tableDirty) what.push(`The table "${neutralizeBidi(S.tableName || 'Untitled table')}" has changes that aren't saved.`);
-      if (ptrDirty) what.push(`The pointer scan results (${plural(st ? st.pointer_count : S.ptr.total, 'chain', 'chains')}) aren't saved to a file.`);
+      if (tableDirty) {
+        what.push(tStr('caelbit.dialog.close_dirty_table', { name: neutralizeBidi(S.tableName || tStr('caelbit.table.untitled', null, 'Untitled table')) }, `The table "${neutralizeBidi(S.tableName || 'Untitled table')}" has unsaved changes.`));
+      }
+      if (ptrDirty) {
+        what.push(tStr('caelbit.dialog.close_dirty_pointers', { chains: tCount('caelbit.count.chains', st ? st.pointer_count : S.ptr.total) }, `The pointer scan results (${tCount('caelbit.count.chains', st ? st.pointer_count : S.ptr.total)}) are not saved to a file.`));
+      }
       openModal({
-        title: 'Save before closing?',
+        title: tStr('caelbit.dialog.save_before_close_title', null, 'Save before closing?'),
         level: 'warning',
         body: h('ul', { class: 'close-list' }, what.map(w => h('li', { text: w }))),
         buttons: [
-          { label: 'Cancel' },
-          { label: 'Close without saving', kind: 'danger', onClick: () => { if (S.stateToken === tok) invoke('app_quit'); } },
+          { label: tStr('common.dialog.cancel', null, 'Cancel') },
+          { label: tStr('caelbit.dialog.close_without_saving', null, 'Close without saving'), kind: 'danger', onClick: () => { if (S.stateToken === tok) invoke('app_quit'); } },
           {
-            label: 'Save and close', kind: 'primary', onClick: async () => {
+            label: tStr('caelbit.dialog.save_and_close', null, 'Save and close'), kind: 'primary', onClick: async () => {
               if (S.stateToken !== tok) return;
               if (tableDirty && !(await tableSave(false))) return true;
               if (ptrDirty && !(await savePointers())) return true;
@@ -6222,6 +6918,19 @@
 
   // ------------------------------------------------------------------ start
   async function start() {
+    try {
+      const i18nPayload = await invoke('i18n_get');
+      if (window.CaelI18n && typeof window.CaelI18n.init === 'function') {
+        window.CaelI18n.init(i18nPayload);
+        document.documentElement.lang = window.CaelI18n.getLocale();
+        document.documentElement.dir = window.CaelI18n.getDir();
+        window.CaelI18n.applyDom(document);
+      }
+    } catch { /* fallback to English defaults */ }
+    const stEl = $('#status-text');
+    if (stEl) stEl.textContent = tStr('common.status.ready', null, 'Ready');
+    const ptrCountEl = $('#ptr-count');
+    if (ptrCountEl) ptrCountEl.textContent = tStr('caelbit.pointer.no_scan_yet', null, 'No pointer scan yet');
     wire();
     showOnTop(false);
     renderProc();
