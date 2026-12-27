@@ -44,22 +44,6 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
-      - name: Install Linux packaging tools (x64)
-        if: matrix.name == 'x64'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-deb,cargo-generate-rpm
-
-      - name: Install Linux packaging tools (arm64)
-        if: matrix.name == 'arm64'
-        uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-generate-rpm,cargo-binstall
-
-      - name: Install cargo-deb via cargo-binstall (arm64)
-        if: matrix.name == 'arm64'
-        run: cargo binstall --no-confirm cargo-deb
-
       - name: Setup Node.js for mcpb
         uses: actions/setup-node@v7
         with:
