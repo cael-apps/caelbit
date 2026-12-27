@@ -27,7 +27,11 @@
     ptrDirty: false,
     // table_extensions: for each table (by its name and program), what was last chosen for each
     // of its extensions, by the file the table lists it under: { on, text }
-    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false },
+    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false, language: 'system' },
+    systemLocale: 'en-US',
+    i18nStrings: null,
+    i18nWarnings: [],
+    i18nExportCancel: false,
     systemDark: null,
     fullscreen: false,
     windowTitle: 'CaelBit',
@@ -323,6 +327,64 @@
     const clean = String(raw || '').trim().toLowerCase();
     return /^[a-z0-9_-]{1,64}$/.test(clean) ? clean : 'default';
   };
+  const MOCK_LOCALES = [
+    { code: 'en-US', name: 'English (US)', native_name: 'English (US)', dir: 'ltr', source: 'builtin' },
+    { code: 'en-GB', name: 'English (UK)', native_name: 'English (UK)', dir: 'ltr', source: 'builtin' },
+    { code: 'ar', name: 'Arabic', native_name: 'العربية', dir: 'rtl', source: 'builtin' },
+    { code: 'uk', name: 'Ukrainian', native_name: 'Українська', dir: 'ltr', source: 'builtin' },
+    { code: 'ja', name: 'Japanese', native_name: '日本語', dir: 'ltr', source: 'builtin' },
+  ];
+  function sanitizeConfigLanguage(raw) {
+    if (typeof raw !== 'string') return 'system';
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed.length > 35) return 'system';
+    if (trimmed.toLowerCase() === 'system') return 'system';
+    const normalized = trimmed.replace(/_/g, '-');
+    if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(normalized)) return 'system';
+    const parts = normalized.split('-');
+    return parts
+      .map((p, i) => (i === 0 ? p.toLowerCase() : p.length === 2 ? p.toUpperCase() : p.length === 4 ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()))
+      .join('-');
+  }
+  function i18nBootPayload() {
+    const config_language = sanitizeConfigLanguage(M.settings.language);
+    const system_locale = sanitizeConfigLanguage(M.systemLocale) === 'system' ? 'en-US' : sanitizeConfigLanguage(M.systemLocale);
+    const requested = config_language === 'system' ? system_locale : config_language;
+    const match = MOCK_LOCALES.find(l => l.code === requested) || MOCK_LOCALES[0];
+    const baseStrings = {
+      'common.prefs.title': 'Preferences',
+      'common.prefs.language.tab': 'Language',
+      'common.prefs.language.heading': 'Language',
+      'common.prefs.language.label': 'Display language',
+      'common.prefs.language.system_default': 'System default ({locale})',
+      'common.prefs.language.open_folder': 'Open Locales Folder',
+      'common.prefs.language.export_template': 'Export Translation Template…',
+      'common.prefs.language.export_current': 'Export Current Locale…',
+      'common.prefs.language.reload': 'Reload Locales',
+      'common.prefs.language.reloaded': 'Locales reloaded.',
+      'common.prefs.language.changed': 'Language updated to {language}.',
+      'caelbit.toolbar.file': 'File',
+      'caelbit.toolbar.edit': 'Edit',
+      'caelbit.toolbar.view': 'View',
+      'caelbit.tabs.table': 'Table',
+      'caelbit.tabs.extensions': 'Extensions',
+      'caelbit.tabs.pointer_scan': 'Pointer scan',
+      'caelbit.tabs.memory': 'Memory',
+      'caelbit.tabs.log': 'Log',
+    };
+    const overrides = M.i18nStrings && typeof M.i18nStrings === 'object' ? M.i18nStrings : {};
+    return {
+      config_language,
+      active_locale: match.code,
+      system_locale,
+      dir: match.dir,
+      available_locales: MOCK_LOCALES.map(l => ({ ...l })),
+      strings: Object.assign({}, baseStrings, overrides),
+      locales_dir_display: '%APPDATA%\\Cael\\CaelBit\\locales',
+      shared_locales_dir_display: '%APPDATA%\\Cael\\locales',
+      load_warnings: Array.isArray(M.i18nWarnings) ? M.i18nWarnings.map(w => ({ ...w })) : [],
+    };
+  }
   function appearanceSyncOut() {
     const system_dark = typeof M.systemDark === 'boolean'
       ? M.systemDark
@@ -885,7 +947,31 @@
       color_theme: sanitizeColorTheme(M.settings.color_theme),
       boost_contrast: !!M.settings.boost_contrast,
       backdrop_blur: !!M.settings.backdrop_blur,
+      language: sanitizeConfigLanguage(M.settings.language),
     }),
+    i18n_get: () => {
+      M.calls.push({ cmd: 'i18n_get' });
+      return i18nBootPayload();
+    },
+    i18n_set_language: ({ language }) => {
+      M.settings.language = sanitizeConfigLanguage(language);
+      M.calls.push({ cmd: 'i18n_set_language', language: M.settings.language });
+      return i18nBootPayload();
+    },
+    i18n_reload: () => {
+      M.calls.push({ cmd: 'i18n_reload' });
+      return i18nBootPayload();
+    },
+    i18n_open_folder: () => {
+      M.calls.push({ cmd: 'i18n_open_folder' });
+    },
+    i18n_export_template: ({ mode }) => {
+      M.calls.push({ cmd: 'i18n_export_template', mode });
+      if (mode !== 'english' && mode !== 'current') throw 'Unsupported export mode.';
+      if (M.i18nExportCancel) return null;
+      const payload = i18nBootPayload();
+      return mode === 'english' ? 'caelbit-en-US.json' : `caelbit-${payload.active_locale}.json`;
+    },
     settings_set_appearance: ({ theme_mode, color_theme, boost_contrast, backdrop_blur }) => {
       if (!['system', 'light', 'dark'].includes(theme_mode)) {
         throw `unknown variant \`${theme_mode}\`, expected one of \`system\`, \`light\`, \`dark\``;

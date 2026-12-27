@@ -34,7 +34,6 @@ fn load_dropins() -> (
     (app_dropins, shared_dropins, warnings)
 }
 
-#[allow(dead_code)]
 pub fn load_runtime_i18n(config_language: &str) -> (Localizer, I18nBootPayload) {
     let clean_config = sanitize_config_language(config_language);
     let system_locale = detect_system_locale();
@@ -60,7 +59,6 @@ pub fn load_runtime_i18n(config_language: &str) -> (Localizer, I18nBootPayload) 
     (localizer, payload)
 }
 
-#[allow(dead_code)]
 pub fn build_export_locale_json(
     mode: &str,
     config_language: &str,

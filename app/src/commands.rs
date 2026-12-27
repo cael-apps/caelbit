@@ -5,6 +5,11 @@ use crate::metrics::MemoryMetrics;
 use crate::themes::ThemesOut;
 use crate::updater::UpdateCheckResult;
 use crate::{DropKind, DropStore};
+use cael_core::i18n::{sanitize_config_language, write_exported_locale_atomic, I18nBootPayload};
+use cael_core::util::{
+    has_ntfs_ads_colon, has_relative_symlink_component, is_symlink_or_reparse_path,
+    is_unc_or_device_path_str, strip_bidi_controls, symlink_targets_unc,
+};
 use caelbit_app::api::{
     self, AttachSuggestion, ExtOut, ImportOut, MemOut, PlaceOut, PreviewOut, PtrOut, ReadmeOut,
     ResultsOut, SaveKind, SettingsOut, StatusOut, TableOut, TableSuggestion, TurnedOn, ValueOut,
@@ -21,7 +26,7 @@ use caelbit_core::table::{Entry, ValueNames};
 use caelbit_core::value::ValueType;
 use caelbit_mcp::{ConnectionInfo, Manager as ClaudeConnection};
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tauri::{AppHandle, State};
 use tauri_plugin_dialog::DialogExt;
@@ -40,6 +45,153 @@ fn pick_file(app: &AppHandle, title: &str, filter: &str, exts: &[&str]) -> R<Opt
         None => Ok(None),
         Some(fp) => fp.into_path().map(Some).map_err(|e| e.to_string()),
     }
+}
+
+// ---------------------------------------------------------------- localization
+
+pub(crate) fn ensure_safe_dir_with_base(base: Option<&Path>, dir: &Path) -> R<()> {
+    let raw = dir.to_string_lossy();
+    if is_unc_or_device_path_str(&raw) || has_ntfs_ads_colon(dir) || symlink_targets_unc(dir) {
+        return Err("Invalid directory path".to_string());
+    }
+    if let Some(b) = base {
+        if has_relative_symlink_component(b, dir) {
+            return Err("Invalid directory path".to_string());
+        }
+    }
+    match std::fs::symlink_metadata(dir) {
+        Ok(meta) => {
+            if is_symlink_or_reparse_path(dir, &meta) || !meta.file_type().is_dir() {
+                return Err("Invalid directory path".to_string());
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+            if symlink_targets_unc(dir) {
+                return Err("Invalid directory path".to_string());
+            }
+            if let Some(b) = base {
+                if has_relative_symlink_component(b, dir) {
+                    return Err("Invalid directory path".to_string());
+                }
+            }
+            let meta = std::fs::symlink_metadata(dir).map_err(|err| err.to_string())?;
+            if is_symlink_or_reparse_path(dir, &meta) || !meta.file_type().is_dir() {
+                return Err("Invalid directory path".to_string());
+            }
+            Ok(())
+        }
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+pub(crate) fn ensure_safe_dir(dir: &Path) -> R<()> {
+    // `CAELBIT_META.locales_dir()` is `<config_dir>/<publisher>/<app>/locales`; walk up three
+    // levels so every existing app-owned component (`Cael`/`cael`, `CaelBit`/`caelbit`, `locales`)
+    // is checked without rejecting legitimate OS-level symlinks above `config_dir`.
+    let base = dir.parent().and_then(Path::parent).and_then(Path::parent);
+    ensure_safe_dir_with_base(base, dir)
+}
+
+pub(crate) fn export_basename(path: &Path) -> String {
+    let raw = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let stripped: String = strip_bidi_controls(&raw)
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    let trimmed = stripped.trim();
+    if trimmed.is_empty() {
+        "locale.json".to_string()
+    } else {
+        trimmed.to_string()
+    }
+}
+
+fn set_language_sanitized(state: &AppState, raw: &str) -> String {
+    let clean = sanitize_config_language(raw);
+    state.settings_set_language(Some(clean)).language
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn i18n_get(state: St<'_>) -> R<I18nBootPayload> {
+    let language = state.settings_get().language;
+    tauri::async_runtime::spawn_blocking(move || crate::i18n::load_runtime_i18n(&language).1)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn i18n_set_language(state: St<'_>, language: String) -> R<I18nBootPayload> {
+    let saved = set_language_sanitized(&state, &language);
+    tauri::async_runtime::spawn_blocking(move || crate::i18n::load_runtime_i18n(&saved).1)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn i18n_reload(state: St<'_>) -> R<I18nBootPayload> {
+    let language = state.settings_get().language;
+    tauri::async_runtime::spawn_blocking(move || crate::i18n::load_runtime_i18n(&language).1)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn i18n_open_folder() -> R<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = crate::i18n::CAELBIT_META.locales_dir();
+        ensure_safe_dir(&dir).and_then(|()| cael_core::windows_assoc::open_folder(&dir))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn i18n_export_template(
+    app: AppHandle,
+    state: St<'_>,
+    mode: String,
+) -> R<Option<String>> {
+    let config_language = state.settings_get().language;
+    let (suggested, json, dialog_title) = tauri::async_runtime::spawn_blocking(move || {
+        let (suggested, json) = crate::i18n::build_export_locale_json(&mode, &config_language)?;
+        let (localizer, _) = crate::i18n::load_runtime_i18n(&config_language);
+        let title_key = if mode == "english" {
+            "common.prefs.language.export_template"
+        } else {
+            "common.prefs.language.export_current"
+        };
+        let title = localizer.t(title_key).trim_end_matches('…').to_string();
+        Ok::<_, String>((suggested, json, title))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+
+    let locales_dir = crate::i18n::CAELBIT_META.locales_dir();
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(&dialog_title)
+        .add_filter("JSON", &["json"])
+        .set_file_name(&suggested);
+    if ensure_safe_dir(&locales_dir).is_ok() {
+        dialog = dialog.set_directory(&locales_dir);
+    }
+    let Some(fp) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let target = fp.into_path().map_err(|e| e.to_string())?;
+    let basename = export_basename(&target);
+    tauri::async_runtime::spawn_blocking(move || {
+        write_exported_locale_atomic(&target, &json).map_err(|e| e.to_string())
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Some(basename))
 }
 
 // ---------------------------------------------------------------- program
@@ -542,7 +694,62 @@ pub async fn window_toggle_fullscreen(window: tauri::WebviewWindow) -> R<bool> {
 
 #[cfg(test)]
 mod tests {
-    use super::sanitize_window_title;
+    use super::{
+        ensure_safe_dir, ensure_safe_dir_with_base, export_basename, sanitize_window_title,
+        set_language_sanitized,
+    };
+    use caelbit_app::AppState;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static TEST_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let seq = TEST_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "caelbit-cmd-test-{label}-{}-{seq}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).expect("create tempdir");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[cfg(unix)]
+    fn try_create_dir_symlink(target: &Path, link: &Path) -> bool {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+
+    #[cfg(windows)]
+    fn try_create_dir_symlink(target: &Path, link: &Path) -> bool {
+        match std::os::windows::fs::symlink_dir(target, link) {
+            Ok(()) => true,
+            Err(err) if err.raw_os_error() == Some(1314) => {
+                eprintln!("Skipping symlink test on Windows without symlink privilege: {err}");
+                false
+            }
+            Err(err) => {
+                eprintln!("Skipping symlink test on Windows: {err}");
+                false
+            }
+        }
+    }
 
     #[test]
     fn sanitize_window_title_strips_bidi_and_control_chars() {
@@ -557,6 +764,109 @@ mod tests {
         let safe = sanitize_window_title(&long);
         assert_eq!(safe.chars().count(), 256);
         assert!(safe.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_unc_and_device_paths() {
+        for bad in [
+            r"\\server\share\Cael\CaelBit\locales",
+            r"\\?\UNC\server\share\Cael\CaelBit\locales",
+            r"//server/share/Cael/CaelBit/locales",
+            r"\\.\pipe\caelbit",
+        ] {
+            let p = Path::new(bad);
+            assert!(
+                ensure_safe_dir(p).is_err(),
+                "expected UNC/device rejection for {bad}"
+            );
+        }
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_ntfs_ads_colon() {
+        let tmp = TempDir::new("ads");
+        let ads = tmp
+            .path()
+            .join("Cael")
+            .join("CaelBit")
+            .join("locales:stream");
+        assert!(ensure_safe_dir(&ads).is_err());
+        assert!(ensure_safe_dir(Path::new(r"C:\safe\Cael\CaelBit\locales:ads")).is_err());
+    }
+
+    #[test]
+    fn ensure_safe_dir_creates_and_accepts_regular_dir() {
+        let tmp = TempDir::new("create");
+        let target = tmp.path().join("Cael").join("CaelBit").join("locales");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_ok());
+        assert!(target.is_dir());
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_ok());
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_regular_file() {
+        let tmp = TempDir::new("file");
+        let app_dir = tmp.path().join("Cael").join("CaelBit");
+        std::fs::create_dir_all(&app_dir).expect("create app dir");
+        let file_path = app_dir.join("locales");
+        std::fs::write(&file_path, b"not a directory").expect("write file");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &file_path).is_err());
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_symlink_in_app_owned_tail() {
+        let tmp = TempDir::new("tail-symlink");
+        let real_dir = tmp.path().join("outside");
+        std::fs::create_dir_all(&real_dir).expect("create real dir");
+        let pub_link = tmp.path().join("Cael");
+        if !try_create_dir_symlink(&real_dir, &pub_link) {
+            return;
+        }
+        let target = pub_link.join("CaelBit").join("locales");
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &target).is_err());
+        assert!(
+            !real_dir.join("CaelBit").exists(),
+            "create_dir_all must not follow a symlinked publisher dir"
+        );
+    }
+
+    #[test]
+    fn ensure_safe_dir_rejects_symlink_leaf() {
+        let tmp = TempDir::new("leaf-symlink");
+        let real_dir = tmp.path().join("real_locales");
+        std::fs::create_dir_all(&real_dir).expect("create real dir");
+        let app_dir = tmp.path().join("Cael").join("CaelBit");
+        std::fs::create_dir_all(&app_dir).expect("create app dir");
+        let leaf_link = app_dir.join("locales");
+        if !try_create_dir_symlink(&real_dir, &leaf_link) {
+            return;
+        }
+        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &leaf_link).is_err());
+    }
+
+    #[test]
+    fn export_basename_strips_directories_bidi_and_controls() {
+        let p = Path::new(r"C:\some\folder\caelbit-ar.json");
+        assert_eq!(export_basename(p), "caelbit-ar.json");
+        let hostile = Path::new("/tmp/\u{202E}nosj.ra-tibleac\u{2066}\x07\t.json");
+        assert_eq!(export_basename(hostile), "nosj.ra-tibleac.json");
+        assert_eq!(export_basename(Path::new("")), "locale.json");
+        assert_eq!(
+            export_basename(Path::new("\u{202E}\u{200F}")),
+            "locale.json"
+        );
+    }
+
+    #[test]
+    fn set_language_sanitized_clamps_hostile_and_normalizes_valid() {
+        let state = AppState::new();
+        assert_eq!(set_language_sanitized(&state, "en_gb"), "en-GB");
+        assert_eq!(state.settings_get().language, "en-GB");
+        assert_eq!(set_language_sanitized(&state, "../etc/passwd"), "system");
+        assert_eq!(state.settings_get().language, "system");
+        assert_eq!(set_language_sanitized(&state, "ar\u{202E}"), "system");
+        assert_eq!(set_language_sanitized(&state, "ar"), "ar");
+        assert_eq!(state.settings_get().language, "ar");
     }
 }
 
