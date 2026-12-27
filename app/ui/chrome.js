@@ -369,6 +369,145 @@
     container.appendChild(ul);
   }
 
+  function renderThemeWarnings(container, warnings) {
+    container.textContent = "";
+    const list = Array.isArray(warnings) ? warnings : [];
+    if (list.length === 0) {
+      container.classList.add("hidden");
+      return;
+    }
+    container.classList.remove("hidden");
+    const title = document.createElement("strong");
+    title.textContent = tr("common.prefs.theme.warnings_title", "Theme warnings");
+    container.appendChild(title);
+    const ul = document.createElement("ul");
+    list.forEach((w) => {
+      if (!w || typeof w !== "object") return;
+      const li = document.createElement("li");
+      const safeFile =
+        typeof w.file === "string"
+          ? stripControlChars(w.file.replace(BIDI_CONTROL_RE, "")).slice(0, 128)
+          : "";
+      const safeMsg =
+        typeof w.message === "string"
+          ? stripControlChars(w.message.replace(BIDI_CONTROL_RE, ""))
+          : "";
+      if (safeFile) {
+        const span = document.createElement("span");
+        span.className = "cael-ltr-isolate";
+        span.textContent = safeFile;
+        li.appendChild(span);
+        li.appendChild(document.createTextNode(": "));
+      }
+      li.appendChild(document.createTextNode(safeMsg));
+      ul.appendChild(li);
+    });
+    container.appendChild(ul);
+  }
+
+  function buildThemeActionsSection(opts = {}) {
+    const section = document.createElement("div");
+    section.className = "prefs-row prefs-themes-actions";
+
+    const desc = document.createElement("p");
+    desc.className = "prefs-desc";
+    desc.textContent = tr(
+      "common.prefs.theme.description",
+      "Drop 27-token .css themes into your themes folder to add or override color palettes.",
+    );
+    section.appendChild(desc);
+
+    const actions = document.createElement("div");
+    actions.className = "prefs-actions-row";
+
+    const openBtn = document.createElement("button");
+    openBtn.id = "btn-themes-open-folder";
+    openBtn.className = "about-btn";
+    openBtn.type = "button";
+    openBtn.textContent = tr("common.prefs.theme.open_folder", "Open Themes Folder");
+    openBtn.addEventListener("click", () => {
+      if (typeof opts.onOpenFolder === "function") {
+        opts.onOpenFolder();
+      } else {
+        postIpcFallback("open_themes_folder", {});
+      }
+    });
+    actions.appendChild(openBtn);
+
+    if (opts.showCustomCss) {
+      const customCssBtn = document.createElement("button");
+      customCssBtn.id = "btn-themes-open-custom-css";
+      customCssBtn.className = "about-btn";
+      customCssBtn.type = "button";
+      customCssBtn.textContent = opts.customCssLabel || "Open custom.css";
+      customCssBtn.addEventListener("click", () => {
+        if (typeof opts.onOpenCustomCss === "function") {
+          opts.onOpenCustomCss();
+        } else {
+          postIpcFallback("open_custom_css", {});
+        }
+      });
+      actions.appendChild(customCssBtn);
+    }
+
+    const exportBtn = document.createElement("button");
+    exportBtn.id = "btn-themes-export";
+    exportBtn.className = "about-btn";
+    exportBtn.type = "button";
+    exportBtn.textContent = tr("common.prefs.theme.export_current", "Export Current Theme…");
+    exportBtn.addEventListener("click", () => {
+      if (typeof opts.onExportCurrent === "function") {
+        opts.onExportCurrent();
+      } else {
+        postIpcFallback("export_theme", {});
+      }
+    });
+    actions.appendChild(exportBtn);
+
+    const reloadBtn = document.createElement("button");
+    reloadBtn.id = "btn-themes-reload";
+    reloadBtn.className = "about-btn";
+    reloadBtn.type = "button";
+    reloadBtn.textContent = tr("common.prefs.theme.reload", "Reload Themes");
+    reloadBtn.addEventListener("click", () => {
+      if (typeof opts.onReload === "function") {
+        opts.onReload();
+      } else {
+        postIpcFallback("reload_themes", {});
+      }
+      if (!opts.deferReloadStatus) {
+        status.textContent = tr("common.prefs.theme.reloaded", "Themes reloaded.");
+      }
+    });
+    actions.appendChild(reloadBtn);
+
+    section.appendChild(actions);
+
+    const status = document.createElement("div");
+    status.id = "pref-themes-status";
+    status.className = "prefs-notice";
+    status.setAttribute("role", "status");
+    status.setAttribute("aria-live", "polite");
+    section.appendChild(status);
+
+    const warnBox = document.createElement("div");
+    warnBox.id = "pref-themes-warnings";
+    warnBox.className = "prefs-notice warn hidden";
+    warnBox.setAttribute("role", "status");
+    renderThemeWarnings(warnBox, opts.warnings);
+    section.appendChild(warnBox);
+
+    return {
+      element: section,
+      updateWarnings: (warnings, statusMessage) => {
+        renderThemeWarnings(warnBox, warnings);
+        if (typeof statusMessage === "string") {
+          status.textContent = statusMessage;
+        }
+      },
+    };
+  }
+
   function buildFontPrefsSection(opts = {}) {
     const showContentFont = Boolean(opts.showContentFont);
     const state = {
@@ -3071,6 +3210,8 @@
     applyFontPreferences,
     syncUserFontFaces,
     buildFontPrefsSection,
+    renderThemeWarnings,
+    buildThemeActionsSection,
     openAboutModal,
     setUpdateResult,
     closeAboutModal,

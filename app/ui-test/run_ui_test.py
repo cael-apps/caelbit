@@ -4989,6 +4989,44 @@ try:
         wait_js(page, "window.__MOCK.settings.ui_font === 'default' && window.__MOCK.settings.mono_font === 'default'")
         assert page.evaluate("document.documentElement.style.getPropertyValue('--ui-font')") == ""
         assert page.evaluate("document.documentElement.style.getPropertyValue('--code-font')") == ""
+
+        step("themes: drop-in actions, reload, export, and BiDi-safe warnings")
+        page.keyboard.press("Control+,")
+        expect(page.locator(".modal > h3")).to_have_text("Preferences")
+        page.click(".prefs-cat[data-cat='appearance']")
+        expect(page.locator("#btn-themes-open-folder")).to_be_visible()
+        expect(page.locator("#btn-themes-export")).to_be_visible()
+        expect(page.locator("#btn-themes-reload")).to_be_visible()
+        n_theme_open = len(calls(page, "themes_open_folder"))
+        page.click("#btn-themes-open-folder")
+        wait_js(page, f"window.__MOCK.calls.filter(c => c.cmd === 'themes_open_folder').length === {n_theme_open + 1}")
+        page.evaluate("""() => {
+            window.__MOCK.themes.push({
+                id: 'dropin-ocean',
+                name: 'Drop-in Ocean',
+                is_user: true,
+                css: 'html[data-theme="dark"] { --bg: #020810; }'
+            });
+            window.__MOCK.themeWarnings = [
+                { file: 'shared/bad\\u202Ename\\u2066.txt', message: 'Unsupported file extension (allowed: .css).' }
+            ];
+            window.__MOCK.nextThemeExport = 'default-custom.css';
+        }""")
+        n_theme_reload = len(calls(page, "themes_reload"))
+        page.click("#btn-themes-reload")
+        wait_js(page, f"window.__MOCK.calls.filter(c => c.cmd === 'themes_reload').length === {n_theme_reload + 1}")
+        wait_js(page, "Array.from(document.querySelectorAll('#set-color-theme option')).some(o => o.value === 'dropin-ocean')")
+        expect(page.locator("#pref-themes-status")).to_have_text("Themes reloaded.")
+        expect(page.locator("#pref-themes-warnings")).to_be_visible()
+        warn_text = page.locator("#pref-themes-warnings").inner_text()
+        assert "\\u202e" not in warn_text.lower() and "\u202e" not in warn_text and "\u2066" not in warn_text, repr(warn_text)
+        assert "shared/badname.txt" in warn_text, repr(warn_text)
+        n_theme_export = len(calls(page, "themes_export_current"))
+        page.click("#btn-themes-export")
+        wait_js(page, f"window.__MOCK.calls.filter(c => c.cmd === 'themes_export_current').length === {n_theme_export + 1}")
+        wait_js(page, "(document.getElementById('pref-themes-status')?.textContent || '').includes('default-custom.css')")
+        page.click(".modal button:has-text('Cancel')")
+        expect(page.locator(".modal")).to_have_count(0)
         browser.close()
 finally:
     srv.terminate()

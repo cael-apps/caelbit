@@ -11,8 +11,8 @@ serde_json = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
 [dependencies]
-cael-core = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.5.0" }
-cael-ui = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.5.0" }
+cael-core = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.6.0" }
+cael-ui = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.6.0" }
 caelbit-core = { path = "../crates/caelbit-core" }
 caelbit-app = { path = "../crates/caelbit-app" }
 caelbit-mcp = { path = "../crates/caelbit-mcp" }

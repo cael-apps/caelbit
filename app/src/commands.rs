@@ -100,7 +100,7 @@ pub(crate) fn ensure_safe_dir(dir: &Path) -> R<()> {
     ensure_safe_dir_with_base(base, dir)
 }
 
-pub(crate) fn export_basename(path: &Path) -> String {
+pub(crate) fn export_basename_with_fallback(path: &Path, fallback: &str) -> String {
     let path_str = path.to_string_lossy();
     let raw = path_str.rsplit(['/', '\\']).next().unwrap_or("");
     let stripped: String = strip_bidi_controls(raw)
@@ -109,10 +109,14 @@ pub(crate) fn export_basename(path: &Path) -> String {
         .collect();
     let trimmed = stripped.trim();
     if trimmed.is_empty() || trimmed == "." || trimmed == ".." {
-        "locale.json".to_string()
+        fallback.to_string()
     } else {
         trimmed.to_string()
     }
+}
+
+pub(crate) fn export_basename(path: &Path) -> String {
+    export_basename_with_fallback(path, "locale.json")
 }
 
 fn set_language_sanitized(state: &AppState, raw: &str) -> String {
@@ -546,6 +550,80 @@ pub async fn themes_list() -> R<ThemesOut> {
     tauri::async_runtime::spawn_blocking(crate::themes::list_themes)
         .await
         .map_err(|e| e.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn themes_open_folder() -> R<()> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let dir = crate::themes::user_themes_dir();
+        cael_core::util::ensure_safe_dir(&dir).and_then(|()| {
+            cael_core::windows_assoc::open_folder(&dir)
+                .map_err(|_| "Could not open themes folder".to_string())
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn themes_reload(window: tauri::WebviewWindow, state: St<'_>) -> R<ThemesOut> {
+    let out = tauri::async_runtime::spawn_blocking(crate::themes::list_themes)
+        .await
+        .map_err(|e| e.to_string())?;
+    let settings = state.settings_get();
+    let system_dark = crate::platform::is_system_dark_mode();
+    let sync = crate::platform::apply_native_appearance(&window, &settings, system_dark, true);
+    crate::platform::record_synced_appearance(&sync);
+    Ok(out)
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn themes_export_current(
+    app: AppHandle,
+    state: St<'_>,
+    color_theme: Option<String>,
+) -> R<Option<String>> {
+    let settings = state.settings_get();
+    let active_id = color_theme
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(settings.color_theme);
+    let config_language = settings.language;
+    let (suggested, css, dialog_title, safe_dir) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let (suggested, css) = crate::themes::build_export_theme_css(&active_id);
+            let (loc, _) = crate::i18n::load_runtime_i18n(&config_language);
+            let safe_title = sanitize_window_title(loc.t("common.prefs.theme.export_current"));
+            let dir = crate::themes::user_themes_dir();
+            let safe_dir = cael_core::util::ensure_safe_dir(&dir).ok().map(|()| dir);
+            (suggested, css, safe_title, safe_dir)
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_title(&dialog_title)
+        .add_filter("CSS", &["css"])
+        .set_file_name(&suggested);
+    if let Some(dir) = safe_dir {
+        dialog = dialog.set_directory(&dir);
+    }
+    let Some(fp) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let target = fp
+        .into_path()
+        .map_err(|_| "Invalid export path".to_string())?;
+    let basename = export_basename_with_fallback(&target, "theme.css");
+    let err_name = basename.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        cael_core::themes::write_exported_theme_atomic(&target, &css)
+            .map_err(|_| format!("Could not write {err_name}"))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    Ok(Some(basename))
 }
 
 #[tauri::command(rename_all = "snake_case")]

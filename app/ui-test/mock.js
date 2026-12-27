@@ -1284,7 +1284,26 @@
     log_since: ({ seq }) => logLines.filter(l => l.seq > seq),
     themes_list: () => {
       M.calls.push({ cmd: 'themes_list' });
-      return { themes: M.themes.map(t => ({ ...t })), custom_css: M.customCss || '' };
+      return {
+        themes: M.themes.map(t => ({ ...t })),
+        custom_css: M.customCss || '',
+        warnings: Array.isArray(M.themeWarnings) ? M.themeWarnings.map(w => ({ ...w })) : [],
+      };
+    },
+    themes_open_folder: () => {
+      M.calls.push({ cmd: 'themes_open_folder' });
+    },
+    themes_reload: () => {
+      M.calls.push({ cmd: 'themes_reload' });
+      return {
+        themes: M.themes.map(t => ({ ...t })),
+        custom_css: M.customCss || '',
+        warnings: Array.isArray(M.themeWarnings) ? M.themeWarnings.map(w => ({ ...w })) : [],
+      };
+    },
+    themes_export_current: ({ color_theme }) => {
+      M.calls.push({ cmd: 'themes_export_current', color_theme });
+      return M.nextThemeExport || 'default-custom.css';
     },
     settings_set_performance: ({ gpu_acceleration, show_ram_metrics }) => {
       M.calls.push({ cmd: 'settings_set_performance', gpu_acceleration: !!gpu_acceleration, show_ram_metrics: !!show_ram_metrics });

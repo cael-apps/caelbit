@@ -643,15 +643,15 @@ Place custom `<tag>.json` drop-in catalogs (named by canonical BCP 47 tag, e.g.,
 
 All non-English built-in catalogs were initially AI-translated — native-speaker corrections are welcome via issues, pull requests, or local drop-in overrides; see [`app/locales/README.md`](app/locales/README.md).
 
-Built-in `Default` and `High Contrast` theme names are localized in Preferences and the Command Palette, while named palette themes and user `.css` themes keep their names. The **Log** stream, `caelbit-mcp` / `caelbit-claude` MCP tools, raw hex bytes/addresses, and native table/pointer/extension file dialogs remain English-only (only the locale export save dialog title is localized).
+Built-in `Default` and `High Contrast` theme names are localized in Preferences and the Command Palette, while named palette themes and user `.css` themes keep their names. The **Log** stream, `caelbit-mcp` / `caelbit-claude` MCP tools, raw hex bytes/addresses, and native table/pointer/extension file dialogs remain English-only (only the locale and theme export save dialog titles are localized).
 
 ---
 
 ## Data Locations
 
-- **Windows settings, locales, fonts & custom themes:** `%APPDATA%\Cael\CaelBit\settings.json`, `locales\*.json`, `fonts\` (`.woff2`, `.ttf`, `.otf`), `themes\*.css`, and `custom.css` (shared drop-in locales: `%APPDATA%\Cael\locales\*.json`; shared drop-in fonts: `%APPDATA%\Cael\fonts\`)
+- **Windows settings, locales, fonts & custom themes:** `%APPDATA%\Cael\CaelBit\settings.json`, `locales\*.json`, `fonts\` (`.woff2`, `.ttf`, `.otf`), `themes\*.css`, and `custom.css` (shared drop-in locales: `%APPDATA%\Cael\locales\*.json`; shared drop-in fonts: `%APPDATA%\Cael\fonts\`; shared drop-in themes: `%APPDATA%\Cael\themes\*.css`)
 - **Windows WebView2 ephemeral profile base:** `%LOCALAPPDATA%\Cael\CaelBit\WebView2` (`ephemeral-sw-<pid>` / `ephemeral-gpu-<pid>`)
-- **Linux settings, locales, fonts & custom themes:** `~/.config/cael/caelbit/settings.json`, `locales/*.json`, `fonts/` (`.woff2`, `.ttf`, `.otf`), `themes/*.css`, and `custom.css` (shared drop-in locales: `~/.config/cael/locales/*.json`; shared drop-in fonts: `~/.config/cael/fonts/`)
+- **Linux settings, locales, fonts & custom themes:** `~/.config/cael/caelbit/settings.json`, `locales/*.json`, `fonts/` (`.woff2`, `.ttf`, `.otf`), `themes/*.css`, and `custom.css` (shared drop-in locales: `~/.config/cael/locales/*.json`; shared drop-in fonts: `~/.config/cael/fonts/`; shared drop-in themes: `~/.config/cael/themes/*.css`)
 - **Linux WebKit data location:** `~/.local/share/cael/caelbit/WebKit` (CaelBit runs WebKitGTK in incognito/ephemeral in-memory mode by default)
 
 ---

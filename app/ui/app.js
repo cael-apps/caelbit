@@ -255,6 +255,7 @@
       system_dark: false,
     },
     themes: [],
+    themeWarnings: [],
     customCss: '',
     gpuAcceleration: false,
     showRamMetrics: false,
@@ -3994,9 +3995,11 @@
         S.themes = BUILTIN_COLOR_THEMES.map(([id, name]) => ({ id, name, is_user: false, css: null }));
       }
       S.customCss = out && typeof out.custom_css === 'string' ? out.custom_css : '';
+      S.themeWarnings = out && Array.isArray(out.warnings) ? out.warnings : [];
     } catch {
       S.themes = BUILTIN_COLOR_THEMES.map(([id, name]) => ({ id, name, is_user: false, css: null }));
       S.customCss = '';
+      S.themeWarnings = [];
     }
     const customEl = $('#user-custom-css');
     if (customEl && customEl.textContent !== S.customCss) {
@@ -4008,6 +4011,7 @@
   let loadingSystemFonts = false;
   let cachedUserFonts = { generation: 0, families: [], faces: [], warnings: [] };
   let activeFontPrefsApi = null;
+  let activeThemeActionsApi = null;
 
   function userFontOrigin() {
     const orig = typeof window !== 'undefined' && window.location ? window.location.origin : '';
@@ -4453,6 +4457,65 @@
           })
         : null;
 
+      activeThemeActionsApi = window.CaelUI && typeof window.CaelUI.buildThemeActionsSection === 'function'
+        ? window.CaelUI.buildThemeActionsSection({
+            deferReloadStatus: true,
+            warnings: S.themeWarnings,
+            onOpenFolder: () => {
+              invoke('themes_open_folder').catch(fail);
+            },
+            onExportCurrent: async () => {
+              try {
+                const activeTheme = colorTheme.value || state.colorTheme || S.appearance.color_theme || 'default';
+                const savedName = await invoke('themes_export_current', { color_theme: activeTheme });
+                if (savedName) {
+                  const safeName = neutralizeBidi(savedName);
+                  const msg = tStr('common.prefs.theme.exported', { file: safeName }, `Exported theme to ${safeName}`);
+                  activeThemeActionsApi?.updateWarnings(S.themeWarnings, msg);
+                  announce(msg);
+                }
+              } catch (e) {
+                fail(e);
+              }
+            },
+            onReload: async () => {
+              try {
+                const out = await invoke('themes_reload');
+                if (out && Array.isArray(out.themes) && out.themes.length) {
+                  S.themes = out.themes.map(t => ({
+                    id: sanitizeColorTheme(t.id),
+                    name: neutralizeBidi(t.name || t.id),
+                    is_user: !!t.is_user,
+                    css: typeof t.css === 'string' ? t.css : null,
+                  }));
+                } else {
+                  S.themes = BUILTIN_COLOR_THEMES.map(([id, name]) => ({ id, name, is_user: false, css: null }));
+                }
+                S.customCss = out && typeof out.custom_css === 'string' ? out.custom_css : '';
+                S.themeWarnings = out && Array.isArray(out.warnings) ? out.warnings : [];
+                const customEl = $('#user-custom-css');
+                if (customEl && customEl.textContent !== S.customCss) {
+                  customEl.textContent = S.customCss;
+                }
+                const prevId = colorTheme.value || state.colorTheme || 'default';
+                const nextOrdered = orderedThemeList();
+                colorTheme.replaceChildren(
+                  ...nextOrdered.map(t => h('option', { value: t.id, text: themeOptionLabel(t) })),
+                );
+                const nextSelected = nextOrdered.some(t => t.id === prevId) ? prevId : 'default';
+                colorTheme.value = nextSelected;
+                state.colorTheme = nextSelected;
+                applyAppearance(S.appearance);
+                const msg = tStr('common.prefs.theme.reloaded', null, 'Themes reloaded.');
+                activeThemeActionsApi?.updateWarnings(S.themeWarnings, msg);
+                announce(msg);
+              } catch (e) {
+                fail(e);
+              }
+            },
+          })
+        : null;
+
       const categories = [
         {
           id: 'appearance',
@@ -4463,9 +4526,9 @@
               h('div', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.theme_mode', null, 'Theme mode') }), themeModeGroup),
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.color_theme', null, 'Color theme') }), colorTheme),
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.boost_contrast', null, 'Boost UI contrast') }), boostContrast)),
+            activeThemeActionsApi ? activeThemeActionsApi.element : null,
             activeFontPrefsApi ? activeFontPrefsApi.element : null,
-            h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_keys', null, 'Switch quickly between System, Light, and Dark with Ctrl+Shift+T, or pick any theme with Ctrl+K.') }),
-            h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_custom', null, "Custom themes (*.css with /* @name: ... */) and custom.css can be placed in CaelBit's config folder (max 2 MB each).") })),
+            h('p', { class: 'muted small', text: tStr('caelbit.prefs.appearance_hint_keys', null, 'Switch quickly between System, Light, and Dark with Ctrl+Shift+T, or pick any theme with Ctrl+K.') })),
         },
         {
           id: 'table',
@@ -4666,6 +4729,7 @@
         activePrefsState = null;
         currentControls = null;
         activeFontPrefsApi = null;
+        activeThemeActionsApi = null;
       },
       buttons: [
         { label: tStr('common.dialog.cancel', null, 'Cancel') },

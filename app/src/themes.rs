@@ -1,6 +1,14 @@
 //! Built-in 12-theme embedding, verified user custom theme & `custom.css` loading,
 //! and dynamic OS titlebar/background palette extraction.
 
+use cael_core::themes::{
+    format_exported_theme_css, valid_theme_slug, ThemeWarning, MAX_USER_THEME_FILES_PER_DIR,
+    MAX_USER_THEME_FILES_TOTAL, MAX_USER_THEME_SCANNED_ENTRIES, MAX_USER_THEME_WARNINGS,
+};
+use cael_core::util::{
+    has_ntfs_ads_colon, has_relative_symlink_component, is_symlink_or_reparse_path,
+    is_unc_or_device_path_str, strip_bidi_controls, symlink_targets_unc,
+};
 use caelbit_app::state::sanitize_color_theme;
 use caelbit_core::util::open_verified_local_file;
 use serde::Serialize;
@@ -9,8 +17,8 @@ use std::path::{Path, PathBuf};
 
 include!(concat!(env!("OUT_DIR"), "/builtin_themes.rs"));
 
-pub const MAX_USER_CSS_BYTES: usize = 2 * 1024 * 1024;
-const MAX_DISPLAY_NAME_CHARS: usize = 64;
+pub const MAX_USER_CSS_BYTES: usize = cael_core::themes::MAX_USER_CSS_BYTES;
+const MAX_WARNING_FILE_LEN: usize = 128;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ThemeInfoOut {
@@ -24,6 +32,7 @@ pub struct ThemeInfoOut {
 pub struct ThemesOut {
     pub themes: Vec<ThemeInfoOut>,
     pub custom_css: String,
+    pub warnings: Vec<ThemeWarning>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -34,140 +43,277 @@ pub struct ResolvedTheme {
 }
 
 pub fn user_themes_dir() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    #[cfg(target_os = "windows")]
-    {
-        base.join("Cael").join("CaelBit").join("themes")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        base.join("cael").join("caelbit").join("themes")
-    }
+    cael_core::themes::user_themes_dir(&crate::i18n::CAELBIT_META)
+}
+
+pub fn shared_themes_dir() -> PathBuf {
+    cael_core::AppMeta::shared_themes_dir()
 }
 
 pub fn custom_css_path() -> PathBuf {
-    let base = dirs::config_dir().unwrap_or_else(|| PathBuf::from("."));
-    #[cfg(target_os = "windows")]
-    {
-        base.join("Cael").join("CaelBit").join("custom.css")
-    }
-    #[cfg(not(target_os = "windows"))]
-    {
-        base.join("cael").join("caelbit").join("custom.css")
+    cael_core::themes::custom_css_path(&crate::i18n::CAELBIT_META)
+}
+
+#[allow(dead_code)]
+pub fn sanitize_display_name(raw: &str) -> String {
+    cael_core::themes::sanitize_theme_display_name(raw)
+}
+
+#[allow(dead_code)]
+pub fn parse_theme_display_name(id: &str, css: &str) -> String {
+    cael_core::themes::parse_theme_display_name(id, css)
+}
+
+fn sanitize_warning_text(raw: &str, max_chars: usize) -> String {
+    strip_bidi_controls(raw)
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(max_chars)
+        .collect()
+}
+
+fn warning_file_label(source_label: &str, file_name: &str) -> String {
+    let safe_source = sanitize_warning_text(source_label, 16);
+    let safe_name = sanitize_warning_text(file_name, MAX_WARNING_FILE_LEN);
+    if safe_source.is_empty() {
+        safe_name
+    } else if safe_name.is_empty() {
+        safe_source
+    } else {
+        format!("{safe_source}/{safe_name}")
     }
 }
 
-fn is_bidi_control(c: char) -> bool {
+fn push_warning(warnings: &mut Vec<ThemeWarning>, file: String, message: &str) {
+    if warnings.len() < MAX_USER_THEME_WARNINGS {
+        warnings.push(ThemeWarning {
+            file,
+            message: message.to_string(),
+        });
+    }
+}
+
+fn is_ignored_theme_dir_file(file_name: &str) -> bool {
     matches!(
-        c,
-        '\u{202A}'..='\u{202E}'
-            | '\u{2066}'..='\u{2069}'
-            | '\u{200E}'
-            | '\u{200F}'
-            | '\u{061C}'
+        file_name.to_ascii_lowercase().as_str(),
+        "desktop.ini" | "thumbs.db" | ".ds_store" | "readme.md"
     )
 }
 
-pub fn sanitize_display_name(raw: &str) -> String {
-    let mut out = String::new();
-    let mut count = 0usize;
-    let mut last_space = false;
-    for ch in raw.chars() {
-        if is_bidi_control(ch) || ch.is_control() {
-            continue;
-        }
-        if ch.is_whitespace() {
-            if last_space || out.is_empty() {
-                continue;
-            }
-            last_space = true;
-            if count >= MAX_DISPLAY_NAME_CHARS {
-                break;
-            }
-            out.push(' ');
-            count += 1;
-        } else {
-            last_space = false;
-            if count >= MAX_DISPLAY_NAME_CHARS {
-                break;
-            }
-            out.push(ch);
-            count += 1;
-        }
+fn tail_base(dir: &Path, tail_levels: usize) -> Option<&Path> {
+    let mut cur = dir;
+    for _ in 0..tail_levels {
+        cur = cur.parent()?;
     }
-    out.trim_end().to_string()
+    Some(cur)
 }
 
-pub fn parse_theme_display_name(id: &str, css: &str) -> String {
-    for line in css.lines().take(5) {
-        let trimmed = line.trim();
-        if let Some(inner) = trimmed
-            .strip_prefix("/*")
-            .and_then(|rest| rest.strip_suffix("*/"))
-        {
-            if let Some(name) = inner.trim().strip_prefix("@name:") {
-                let clean = sanitize_display_name(name);
-                if !clean.is_empty() {
-                    return clean;
-                }
-            }
+fn is_safe_theme_dir_path(dir: &Path, tail_levels: usize) -> bool {
+    let dir_str = dir.to_string_lossy();
+    if is_unc_or_device_path_str(&dir_str) || has_ntfs_ads_colon(dir) || symlink_targets_unc(dir) {
+        return false;
+    }
+    if let Some(base) = tail_base(dir, tail_levels) {
+        if has_relative_symlink_component(base, dir) {
+            return false;
         }
     }
-    let derived = id
-        .split(['-', '_'])
-        .filter(|part| !part.is_empty())
-        .map(|part| {
-            let mut chars = part.chars();
-            match chars.next() {
-                Some(first) => {
-                    let mut out = first.to_uppercase().to_string();
-                    out.push_str(chars.as_str());
-                    out
-                }
-                None => String::new(),
-            }
-        })
-        .collect::<Vec<_>>()
-        .join(" ");
-    let clean = sanitize_display_name(&derived);
-    if clean.is_empty() {
-        id.to_string()
-    } else {
-        clean
-    }
+    true
 }
 
-fn read_verified_capped_css(path: &Path, max_bytes: usize) -> Option<String> {
-    let file = open_verified_local_file(path).ok()?;
-    let meta = file.metadata().ok()?;
+fn read_verified_capped_css(path: &Path, max_bytes: usize) -> Result<String, &'static str> {
+    let file = open_verified_local_file(path).map_err(|_| "Could not safely open theme file.")?;
+    let meta = file
+        .metadata()
+        .map_err(|_| "Could not inspect theme file.")?;
     if !meta.is_file() {
-        return None;
+        return Err("Skipped non-regular theme file.");
     }
     let mut bytes = Vec::new();
     let cap = (max_bytes as u64).saturating_add(1);
-    file.take(cap).read_to_end(&mut bytes).ok()?;
-    if bytes.is_empty() || bytes.len() > max_bytes {
-        return None;
+    file.take(cap)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read theme file.")?;
+    if bytes.is_empty() {
+        return Err("Skipped empty theme file.");
     }
-    String::from_utf8(bytes).ok()
+    if bytes.len() > max_bytes {
+        return Err("Skipped theme file exceeding size limit.");
+    }
+    String::from_utf8(bytes).map_err(|_| "Skipped theme file (invalid UTF-8).")
 }
 
-fn valid_slug_from_stem(stem: &str) -> Option<String> {
-    let trimmed = stem.trim().to_ascii_lowercase();
-    if trimmed.is_empty() || trimmed.len() > 64 {
-        return None;
+#[allow(clippy::too_many_arguments)]
+fn load_user_theme_dir(
+    dir: &Path,
+    source_label: &str,
+    tail_levels: usize,
+    max_file_bytes: usize,
+    max_files_per_dir: usize,
+    max_files_total: usize,
+    loaded_total: &mut usize,
+    themes: &mut [ThemeInfoOut],
+    extra_user: &mut Vec<ThemeInfoOut>,
+    warnings: &mut Vec<ThemeWarning>,
+) {
+    if dir.as_os_str().is_empty() {
+        return;
     }
-    if trimmed
-        .bytes()
-        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-    {
-        Some(trimmed)
-    } else {
-        None
+    if !is_safe_theme_dir_path(dir, tail_levels) {
+        push_warning(
+            warnings,
+            sanitize_warning_text(source_label, 16),
+            "Skipped unsafe themes directory path.",
+        );
+        return;
+    }
+
+    let dir_meta = match std::fs::symlink_metadata(dir) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+        Err(_) => {
+            push_warning(
+                warnings,
+                sanitize_warning_text(source_label, 16),
+                "Could not inspect themes directory.",
+            );
+            return;
+        }
+    };
+    if is_symlink_or_reparse_path(dir, &dir_meta) || !dir_meta.is_dir() {
+        push_warning(
+            warnings,
+            sanitize_warning_text(source_label, 16),
+            "Skipped themes directory (not a regular local directory).",
+        );
+        return;
+    }
+
+    let Ok(read_dir) = std::fs::read_dir(dir) else {
+        push_warning(
+            warnings,
+            sanitize_warning_text(source_label, 16),
+            "Could not read themes directory.",
+        );
+        return;
+    };
+
+    let mut entries: Vec<_> = read_dir
+        .flatten()
+        .take(MAX_USER_THEME_SCANNED_ENTRIES + 1)
+        .collect();
+    if entries.len() > MAX_USER_THEME_SCANNED_ENTRIES {
+        entries.truncate(MAX_USER_THEME_SCANNED_ENTRIES);
+        push_warning(
+            warnings,
+            sanitize_warning_text(source_label, 16),
+            "Stopped scanning after directory entry limit.",
+        );
+    }
+    entries.sort_by_key(|e| e.file_name());
+
+    let mut loaded_in_dir = 0usize;
+    for entry in entries {
+        let path = entry.path();
+        let file_name = entry.file_name().to_string_lossy().into_owned();
+        if is_ignored_theme_dir_file(&file_name) {
+            continue;
+        }
+
+        let label = warning_file_label(source_label, &file_name);
+        let entry_meta = match std::fs::symlink_metadata(&path) {
+            Ok(m) => m,
+            Err(_) => {
+                push_warning(warnings, label, "Could not inspect theme file.");
+                continue;
+            }
+        };
+        if is_symlink_or_reparse_path(&path, &entry_meta) {
+            push_warning(warnings, label, "Skipped symlink or reparse point.");
+            continue;
+        }
+        if entry_meta.file_type().is_dir() {
+            continue;
+        }
+        if !entry_meta.file_type().is_file() {
+            push_warning(warnings, label, "Skipped non-regular theme file.");
+            continue;
+        }
+
+        let is_css = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("css"));
+        if !is_css {
+            push_warning(
+                warnings,
+                label,
+                "Unsupported file extension (allowed: .css).",
+            );
+            continue;
+        }
+
+        let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
+            push_warning(warnings, label, "Invalid theme filename.");
+            continue;
+        };
+        let Some(id) = valid_theme_slug(stem) else {
+            push_warning(
+                warnings,
+                label,
+                "Invalid theme filename (use 1-64 ASCII letters, digits, '-' or '_').",
+            );
+            continue;
+        };
+
+        if loaded_in_dir >= max_files_per_dir {
+            push_warning(
+                warnings,
+                sanitize_warning_text(source_label, 16),
+                "Stopped loading after per-folder theme file limit.",
+            );
+            break;
+        }
+        if *loaded_total >= max_files_total {
+            push_warning(
+                warnings,
+                sanitize_warning_text(source_label, 16),
+                "Stopped loading after total theme file limit.",
+            );
+            break;
+        }
+
+        let css = match read_verified_capped_css(&path, max_file_bytes) {
+            Ok(c) => c,
+            Err(msg) => {
+                push_warning(warnings, label, msg);
+                continue;
+            }
+        };
+
+        let name = parse_theme_display_name(&id, &css);
+        if let Some(existing) = themes.iter_mut().find(|t| t.id == id) {
+            existing.name = name;
+            existing.is_user = true;
+            existing.css = Some(css);
+        } else if let Some(existing) = extra_user.iter_mut().find(|t| t.id == id) {
+            existing.name = name;
+            existing.is_user = true;
+            existing.css = Some(css);
+        } else {
+            extra_user.push(ThemeInfoOut {
+                id,
+                name,
+                is_user: true,
+                css: Some(css),
+            });
+        }
+        loaded_in_dir += 1;
+        *loaded_total += 1;
     }
 }
 
-pub fn list_themes_with_dir(user_dir: &Path, custom_path: &Path) -> ThemesOut {
+pub fn list_themes_with_dirs(app_dir: &Path, shared_dir: &Path, custom_path: &Path) -> ThemesOut {
     let mut themes: Vec<ThemeInfoOut> = BUILTIN_THEMES
         .iter()
         .map(|(id, name, _)| ThemeInfoOut {
@@ -177,55 +323,70 @@ pub fn list_themes_with_dir(user_dir: &Path, custom_path: &Path) -> ThemesOut {
             css: None,
         })
         .collect();
+    let mut extra_user = Vec::new();
+    let mut warnings = Vec::new();
+    let mut loaded_total = 0usize;
 
-    let mut extra_user: Vec<ThemeInfoOut> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(user_dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            let is_css = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("css"));
-            if !is_css {
-                continue;
-            }
-            let Some(stem) = path.file_stem().and_then(|s| s.to_str()) else {
-                continue;
-            };
-            let Some(id) = valid_slug_from_stem(stem) else {
-                continue;
-            };
-            let Some(css) = read_verified_capped_css(&path, MAX_USER_CSS_BYTES) else {
-                continue;
-            };
-            let name = parse_theme_display_name(&id, &css);
-            if let Some(existing) = themes.iter_mut().find(|t| t.id == id) {
-                existing.name = name;
-                existing.is_user = true;
-                existing.css = Some(css);
-            } else if !extra_user.iter().any(|t| t.id == id) {
-                extra_user.push(ThemeInfoOut {
-                    id,
-                    name,
-                    is_user: true,
-                    css: Some(css),
-                });
-            }
-        }
-    }
+    load_user_theme_dir(
+        shared_dir,
+        "shared",
+        2,
+        MAX_USER_CSS_BYTES,
+        MAX_USER_THEME_FILES_PER_DIR,
+        MAX_USER_THEME_FILES_TOTAL,
+        &mut loaded_total,
+        &mut themes,
+        &mut extra_user,
+        &mut warnings,
+    );
+    load_user_theme_dir(
+        app_dir,
+        "app",
+        3,
+        MAX_USER_CSS_BYTES,
+        MAX_USER_THEME_FILES_PER_DIR,
+        MAX_USER_THEME_FILES_TOTAL,
+        &mut loaded_total,
+        &mut themes,
+        &mut extra_user,
+        &mut warnings,
+    );
 
     extra_user.sort_by(|a, b| a.id.cmp(&b.id));
     themes.extend(extra_user);
 
     let custom_css = load_custom_css_from(custom_path);
-    ThemesOut { themes, custom_css }
+    ThemesOut {
+        themes,
+        custom_css,
+        warnings,
+    }
+}
+
+#[allow(dead_code)]
+pub fn list_themes_with_dir(user_dir: &Path, custom_path: &Path) -> ThemesOut {
+    list_themes_with_dirs(user_dir, Path::new(""), custom_path)
 }
 
 pub fn list_themes() -> ThemesOut {
-    list_themes_with_dir(&user_themes_dir(), &custom_css_path())
+    list_themes_with_dirs(&user_themes_dir(), &shared_themes_dir(), &custom_css_path())
 }
 
 pub fn load_custom_css_from(path: &Path) -> String {
+    if path.as_os_str().is_empty() {
+        return String::new();
+    }
+    let path_str = path.to_string_lossy();
+    if is_unc_or_device_path_str(&path_str) || has_ntfs_ads_colon(path) || symlink_targets_unc(path)
+    {
+        return String::new();
+    }
+    let Ok(meta) = std::fs::symlink_metadata(path) else {
+        return String::new();
+    };
+    if is_symlink_or_reparse_path(path, &meta) || !meta.is_file() {
+        return String::new();
+    }
     read_verified_capped_css(path, MAX_USER_CSS_BYTES).unwrap_or_default()
 }
 
@@ -233,10 +394,36 @@ pub fn load_custom_css() -> String {
     load_custom_css_from(&custom_css_path())
 }
 
-pub fn resolve_active_theme_with_dir(id: &str, user_dir: &Path) -> ResolvedTheme {
+fn try_read_theme_in_dir(dir: &Path, tail_levels: usize, clean_id: &str) -> Option<String> {
+    if dir.as_os_str().is_empty() || !is_safe_theme_dir_path(dir, tail_levels) {
+        return None;
+    }
+    let dir_meta = std::fs::symlink_metadata(dir).ok()?;
+    if is_symlink_or_reparse_path(dir, &dir_meta) || !dir_meta.is_dir() {
+        return None;
+    }
+    let candidate = dir.join(format!("{clean_id}.css"));
+    let entry_meta = std::fs::symlink_metadata(&candidate).ok()?;
+    if is_symlink_or_reparse_path(&candidate, &entry_meta) || !entry_meta.is_file() {
+        return None;
+    }
+    read_verified_capped_css(&candidate, MAX_USER_CSS_BYTES).ok()
+}
+
+pub fn resolve_active_theme_with_dirs(
+    id: &str,
+    app_dir: &Path,
+    shared_dir: &Path,
+) -> ResolvedTheme {
     let clean = sanitize_color_theme(id);
-    let user_file = user_dir.join(format!("{clean}.css"));
-    if let Some(css) = read_verified_capped_css(&user_file, MAX_USER_CSS_BYTES) {
+    if let Some(css) = try_read_theme_in_dir(app_dir, 3, &clean) {
+        return ResolvedTheme {
+            id: clean,
+            css,
+            is_user: true,
+        };
+    }
+    if let Some(css) = try_read_theme_in_dir(shared_dir, 2, &clean) {
         return ResolvedTheme {
             id: clean,
             css,
@@ -262,8 +449,18 @@ pub fn resolve_active_theme_with_dir(id: &str, user_dir: &Path) -> ResolvedTheme
     }
 }
 
+#[allow(dead_code)]
+pub fn resolve_active_theme_with_dir(id: &str, user_dir: &Path) -> ResolvedTheme {
+    resolve_active_theme_with_dirs(id, user_dir, Path::new(""))
+}
+
 pub fn resolve_active_theme(id: &str) -> ResolvedTheme {
-    resolve_active_theme_with_dir(id, &user_themes_dir())
+    resolve_active_theme_with_dirs(id, &user_themes_dir(), &shared_themes_dir())
+}
+
+pub fn build_export_theme_css(active_theme_id: &str) -> (String, String) {
+    let resolved = resolve_active_theme(active_theme_id);
+    format_exported_theme_css(&resolved.id, &resolved.css)
 }
 
 fn strip_css_comments(input: &str) -> String {
@@ -476,12 +673,13 @@ fn default_fallback_palette(dark: bool) -> ((u8, u8, u8), u32, u32) {
     }
 }
 
-pub fn palette_for_theme_with_dir(
+pub fn palette_for_theme_with_dirs(
     id: &str,
     dark: bool,
-    user_dir: &Path,
+    app_dir: &Path,
+    shared_dir: &Path,
 ) -> ((u8, u8, u8), u32, u32) {
-    let resolved = resolve_active_theme_with_dir(id, user_dir);
+    let resolved = resolve_active_theme_with_dirs(id, app_dir, shared_dir);
     if let Some(p) = parse_palette_from_css(&resolved.css, dark) {
         return p;
     }
@@ -495,8 +693,17 @@ pub fn palette_for_theme_with_dir(
     default_fallback_palette(dark)
 }
 
+#[allow(dead_code)]
+pub fn palette_for_theme_with_dir(
+    id: &str,
+    dark: bool,
+    user_dir: &Path,
+) -> ((u8, u8, u8), u32, u32) {
+    palette_for_theme_with_dirs(id, dark, user_dir, Path::new(""))
+}
+
 pub fn palette_for_theme(id: &str, dark: bool) -> ((u8, u8, u8), u32, u32) {
-    palette_for_theme_with_dir(id, dark, &user_themes_dir())
+    palette_for_theme_with_dirs(id, dark, &user_themes_dir(), &shared_themes_dir())
 }
 
 #[cfg(test)]
@@ -667,5 +874,73 @@ mod tests {
             "no-brace pathological CSS took {:?}",
             t1.elapsed()
         );
+    }
+
+    #[test]
+    fn dual_dir_precedence_warnings_caps_and_export_roundtrip() {
+        let root = temp_dir("dual-dir");
+        let shared = root.join("Cael").join("themes");
+        let app = root.join("Cael").join("CaelBit").join("themes");
+        std::fs::create_dir_all(&shared).unwrap();
+        std::fs::create_dir_all(&app).unwrap();
+
+        let shared_css = "/* @name: Shared Duo */\nhtml[data-theme=\"light\"] { --bg: #111111; --bg-toolbar: #121212; --text: #fefefe; }\n";
+        let app_css = "/* @name: App \u{202E}Duo */\nhtml[data-theme=\"light\"] { --bg: #222222; --bg-toolbar: #232323; --text: #ffffff; }\n";
+        std::fs::write(shared.join("duo.css"), shared_css).unwrap();
+        std::fs::write(app.join("duo.css"), app_css).unwrap();
+        std::fs::write(shared.join("README.md"), "ignored").unwrap();
+        std::fs::write(shared.join("desktop.ini"), "ignored").unwrap();
+        std::fs::write(shared.join("bad\u{202E}file.txt"), "nope").unwrap();
+
+        let out = list_themes_with_dirs(&app, &shared, &root.join("missing-custom.css"));
+        let duo = out.themes.iter().find(|t| t.id == "duo").unwrap();
+        assert_eq!(duo.name, "App Duo");
+        assert!(duo.is_user);
+        assert_eq!(
+            palette_for_theme_with_dirs("duo", false, &app, &shared),
+            ((0x22, 0x22, 0x22), 0x00232323, 0x00FFFFFF)
+        );
+        assert!(!out.warnings.is_empty());
+        assert!(out.warnings.iter().all(|w| {
+            !w.file.contains("README.md")
+                && !w.file.contains("desktop.ini")
+                && !w.file.contains('\u{202E}')
+                && !w.file.contains('\\')
+                && !w.file.contains("caelbit-themes-test-")
+        }));
+
+        // Verify per-dir cap (32) and warning cap (32).
+        let cap_dir = temp_dir("cap-dir");
+        let cap_themes = cap_dir.join("Cael").join("CaelBit").join("themes");
+        std::fs::create_dir_all(&cap_themes).unwrap();
+        for i in 0..35 {
+            std::fs::write(
+                cap_themes.join(format!("t-{i:02}.css")),
+                "html[data-theme=\"light\"] { --bg: #ffffff; }\n",
+            )
+            .unwrap();
+        }
+        let cap_out = list_themes_with_dirs(&cap_themes, Path::new(""), &cap_dir.join("none.css"));
+        let user_count = cap_out.themes.iter().filter(|t| t.is_user).count();
+        assert_eq!(user_count, MAX_USER_THEME_FILES_PER_DIR);
+        assert!(!cap_out.warnings.is_empty());
+        assert!(cap_out.warnings.len() <= MAX_USER_THEME_WARNINGS);
+
+        // Verify export formatting and atomic write roundtrip.
+        let (suggested, exported) = build_export_theme_css("nord");
+        assert_eq!(suggested, "nord-custom.css");
+        let export_path = app.join(&suggested);
+        cael_core::themes::write_exported_theme_atomic(&export_path, &exported).unwrap();
+        let reloaded = list_themes_with_dirs(&app, &shared, &root.join("missing-custom.css"));
+        let nord_custom = reloaded
+            .themes
+            .iter()
+            .find(|t| t.id == "nord-custom")
+            .expect("exported theme loaded");
+        assert!(nord_custom.is_user);
+        assert!(nord_custom.name.contains("(Custom)"));
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&cap_dir);
     }
 }
