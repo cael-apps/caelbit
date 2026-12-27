@@ -775,6 +775,18 @@ fn lenient_color_theme<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String,
     }
 }
 
+fn default_language() -> String {
+    "system".to_string()
+}
+
+fn lenient_language<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let any: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    match any {
+        serde_json::Value::String(s) => Ok(cael_core::i18n::sanitize_config_language(&s)),
+        _ => Ok(default_language()),
+    }
+}
+
 /// Synchronized window appearance state returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AppearanceSyncOut {
@@ -844,6 +856,9 @@ pub struct Settings {
     /// Opt-in status-bar RAM metrics display (off by default; zero polling when off).
     #[serde(default, deserialize_with = "lenient")]
     pub show_ram_metrics: bool,
+    /// Display language preference ("system" or canonical BCP 47 tag).
+    #[serde(default = "default_language", deserialize_with = "lenient_language")]
+    pub language: String,
     /// Last restored window geometry in physical pixels (omitted from frontend state payload).
     #[serde(default, deserialize_with = "lenient")]
     pub window_geometry: Option<WindowGeometry>,
@@ -889,6 +904,7 @@ impl Default for Settings {
             backdrop_blur: false,
             gpu_acceleration: false,
             show_ram_metrics: false,
+            language: default_language(),
             window_geometry: None,
         }
     }
@@ -2000,6 +2016,7 @@ mod tests {
         assert!(!parsed.backdrop_blur);
         assert!(!parsed.gpu_acceleration);
         assert!(!parsed.show_ram_metrics);
+        assert_eq!(parsed.language, "system");
         assert_eq!(parsed.window_geometry, None);
 
         let malformed = r#"{
@@ -2010,6 +2027,7 @@ mod tests {
             "backdrop_blur": 42,
             "gpu_acceleration": "fast",
             "show_ram_metrics": 1,
+            "language": "../etc/passwd",
             "window_geometry": { "x": "oops" }
         }"#;
         let recovered: Settings = serde_json::from_str(malformed).unwrap();
@@ -2020,10 +2038,12 @@ mod tests {
         assert!(!recovered.backdrop_blur);
         assert!(!recovered.gpu_acceleration);
         assert!(!recovered.show_ram_metrics);
+        assert_eq!(recovered.language, "system");
         assert_eq!(recovered.window_geometry, None);
 
         let non_string_color = r#"{
             "color_theme": 123,
+            "language": 456,
             "theme_mode": "dark",
             "boost_contrast": true,
             "backdrop_blur": true,
@@ -2034,6 +2054,7 @@ mod tests {
         let valid: Settings = serde_json::from_str(non_string_color).unwrap();
         assert_eq!(valid.theme_mode, ThemeMode::Dark);
         assert_eq!(valid.color_theme, "default");
+        assert_eq!(valid.language, "system");
         assert!(valid.boost_contrast);
         assert!(valid.backdrop_blur);
         assert!(valid.gpu_acceleration);
@@ -2048,6 +2069,37 @@ mod tests {
                 maximized: true,
             })
         );
+    }
+
+    #[test]
+    fn settings_language_normalizes_bcp47_and_rejects_hostile_values() {
+        let cases = [
+            (r#"{}"#, "system"),
+            (r#"{"language": "system"}"#, "system"),
+            (r#"{"language": "SYSTEM"}"#, "system"),
+            (r#"{"language": "en_gb"}"#, "en-GB"),
+            (r#"{"language": "zh-hans"}"#, "zh-CN"),
+            (r#"{"language": "zh-HK"}"#, "zh-TW"),
+            (r#"{"language": "NO"}"#, "nb"),
+            (r#"{"language": "ar"}"#, "ar"),
+            (r#"{"language": "uk"}"#, "uk"),
+            (r#"{"language": "ja"}"#, "ja"),
+            (r#"{"language": "../ar"}"#, "system"),
+            (r#"{"language": "ar/../../etc/passwd"}"#, "system"),
+            (r#"{"language": "\\\\server\\share\\ar.json"}"#, "system"),
+            (r#"{"language": "ar.json:stream"}"#, "system"),
+            (r#"{"language": "ar\u0000"}"#, "system"),
+            (r#"{"language": ""}"#, "system"),
+            (r#"{"language": null}"#, "system"),
+            (r#"{"language": ["en-GB"]}"#, "system"),
+            (r#"{"language": {"code": "en-GB"}}"#, "system"),
+            (r#"{"language": 42}"#, "system"),
+        ];
+        for (json, expected) in cases {
+            let parsed: Settings = serde_json::from_str(json).unwrap();
+            assert_eq!(parsed.language, expected, "input: {json}");
+        }
+        assert_eq!(Settings::default().language, "system");
     }
 
     #[test]

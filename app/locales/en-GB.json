@@ -1,0 +1,14 @@
+{
+  "_meta": {
+    "code": "en-GB",
+    "name": "English (UK)",
+    "nativeName": "English (UK)",
+    "dir": "ltr",
+    "fallback": "en-US"
+  },
+  "strings": {
+    "caelbit.prefs.cat_behavior": "Behaviour",
+    "caelbit.prefs.color_theme": "Colour theme",
+    "caelbit.dialog.status_color_theme": "Colour theme: {theme}"
+  }
+}

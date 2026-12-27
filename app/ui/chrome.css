@@ -210,6 +210,14 @@ body.toolbar-hidden #toolbar {
   box-shadow: inset -2px 0 0 var(--accent);
 }
 
+[dir="rtl"] .tab-wrapper.tab-drop-before {
+  box-shadow: inset -2px 0 0 var(--accent);
+}
+
+[dir="rtl"] .tab-wrapper.tab-drop-after {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
 body.tabs-reordering #tab-bar,
 body.tabs-reordering .tab-item,
 body.tabs-reordering .tab-wrapper {
@@ -224,7 +232,8 @@ body.tabs-reordering .tab-wrapper {
   min-width: 0;
   flex: 1 1 auto;
   height: 100%;
-  padding: 0 4px 0 10px;
+  padding-block: 0;
+  padding-inline: 10px 4px;
   border: none;
   background: transparent;
   color: var(--text-muted);
@@ -249,7 +258,7 @@ body.tabs-reordering .tab-wrapper {
   text-overflow: ellipsis;
   white-space: nowrap;
   flex: 1 1 auto;
-  text-align: left;
+  text-align: start;
 }
 
 .tab-dirty-dot {
@@ -268,7 +277,7 @@ body.tabs-reordering .tab-wrapper {
   min-width: 24px;
   min-height: 24px;
   padding: 0;
-  margin-right: 2px;
+  margin-inline-end: 2px;
   border: none;
   border-radius: var(--radius-sm);
   background: transparent;
@@ -300,7 +309,7 @@ body.tabs-reordering .tab-wrapper {
   height: 24px;
   min-width: 24px;
   min-height: 24px;
-  margin-left: 2px;
+  margin-inline-start: 2px;
   align-self: center;
   border: 1px solid transparent;
   border-radius: var(--radius-sm);
@@ -368,6 +377,8 @@ body.tabs-reordering .tab-wrapper {
   white-space: nowrap;
   min-width: 0;
   flex: 0 100 auto;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .sb-mono {
@@ -386,7 +397,7 @@ body.tabs-reordering .tab-wrapper {
 #find-bar {
   position: fixed;
   top: 44px;
-  right: 18px;
+  inset-inline-end: 18px;
   display: flex;
   align-items: center;
   gap: 4px;
@@ -478,7 +489,7 @@ mark.find-match-active {
   color: var(--text);
   font-family: inherit;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
   gap: 8px;
 }
@@ -975,7 +986,7 @@ html[data-backdrop-blur="on"] #drop-overlay {
   width: 164px;
   min-width: 164px;
   padding: 10px 8px;
-  border-right: 1px solid var(--border);
+  border-inline-end: 1px solid var(--border);
   background: var(--bg-toolbar);
   display: flex;
   flex-direction: column;
@@ -986,6 +997,7 @@ html[data-backdrop-blur="on"] #drop-overlay {
 .prefs-nav-btn {
   display: flex;
   align-items: center;
+  gap: 7px;
   width: 100%;
   min-height: 28px;
   padding: 7px 10px;
@@ -996,8 +1008,30 @@ html[data-backdrop-blur="on"] #drop-overlay {
   font-family: inherit;
   font-size: 12.5px;
   font-weight: 500;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
+}
+
+.prefs-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex: 0 0 auto;
+}
+
+.prefs-nav-icon svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.prefs-nav-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .prefs-nav-btn:hover {
@@ -1169,7 +1203,7 @@ html[data-backdrop-blur="on"] #drop-overlay {
   color: var(--text);
   font-family: inherit;
   font-size: 13px;
-  text-align: left;
+  text-align: start;
   cursor: pointer;
 }
 

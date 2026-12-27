@@ -3,6 +3,7 @@
 //! done in the `caelbit-app` and `caelbit-core` libraries.
 
 mod commands;
+mod i18n;
 mod metrics;
 mod themes;
 mod updater;

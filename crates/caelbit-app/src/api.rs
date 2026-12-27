@@ -353,6 +353,8 @@ pub struct SettingsOut {
     pub gpu_acceleration: bool,
     /// opt-in status-bar RAM metrics display
     pub show_ram_metrics: bool,
+    /// display language preference ("system" or canonical BCP 47 tag)
+    pub language: String,
 }
 
 const POINTER_FILE_KIND: &str = "caelbit-pointers";
@@ -2120,7 +2122,19 @@ impl AppState {
             backdrop_blur: s.backdrop_blur,
             gpu_acceleration: s.gpu_acceleration,
             show_ram_metrics: s.show_ram_metrics,
+            language: cael_core::i18n::sanitize_config_language(&s.language),
         }
+    }
+
+    /// Update the display language preference (`None` leaves the current value unchanged) and
+    /// return the normalized [`SettingsOut`].
+    pub fn settings_set_language(&self, language: Option<String>) -> SettingsOut {
+        if let Some(raw) = language {
+            let clean = cael_core::i18n::sanitize_config_language(&raw);
+            self.settings.lock().unwrap().language = clean;
+            self.save_settings();
+        }
+        self.settings_get()
     }
 
     /// Update opt-in performance settings (`gpu_acceleration`, `show_ram_metrics`) and persist.
@@ -2920,6 +2934,26 @@ mod tests {
         assert_eq!(fallback.color_theme, "default");
         assert!(!fallback.boost_contrast);
         assert!(!fallback.backdrop_blur);
+    }
+
+    #[test]
+    fn settings_set_language_normalizes_and_rejects_hostile_values() {
+        let state = AppState::new();
+        assert_eq!(state.settings_get().language, "system");
+
+        let updated = state.settings_set_language(Some("en_gb".to_string()));
+        assert_eq!(updated.language, "en-GB");
+
+        let unchanged = state.settings_set_language(None);
+        assert_eq!(unchanged.language, "en-GB");
+
+        let alias = state.settings_set_language(Some("zh-hans".to_string()));
+        assert_eq!(alias.language, "zh-CN");
+
+        for bad in ["../evil", r"\\server\share\x.json", "ar:ads", ""] {
+            let clamped = state.settings_set_language(Some(bad.to_string()));
+            assert_eq!(clamped.language, "system", "hostile value: {bad}");
+        }
     }
 
     fn hostile_paths() -> [&'static str; 9] {
