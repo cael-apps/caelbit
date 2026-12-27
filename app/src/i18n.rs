@@ -59,14 +59,14 @@ pub fn load_runtime_i18n(config_language: &str) -> (Localizer, I18nBootPayload) 
     (localizer, payload)
 }
 
-pub fn build_export_locale_json(
+pub fn build_export_locale_with_title(
     mode: &str,
     config_language: &str,
-) -> Result<(String, String), String> {
-    match mode {
+) -> Result<(String, String, String), String> {
+    let (title_key, suggested, json, title_loc) = match mode {
         "english" => {
             let empty = BTreeMap::new();
-            let (localizer, _warnings) = build_localizer(
+            let (en_loc, _warnings) = build_localizer(
                 DEFAULT_LOCALE,
                 DEFAULT_LOCALE,
                 BUILTIN_APP_LOCALES,
@@ -81,8 +81,14 @@ pub fn build_export_locale_json(
                 dir: TextDir::Ltr,
                 fallback: None,
             };
-            let json = export_merged_locale_json(&localizer, &meta)?;
-            Ok((format!("{}-{DEFAULT_LOCALE}.json", CAELBIT_META.slug), json))
+            let json = export_merged_locale_json(&en_loc, &meta)?;
+            let (ui_loc, _) = load_runtime_i18n(config_language);
+            (
+                "common.prefs.language.export_template",
+                format!("{}-{DEFAULT_LOCALE}.json", CAELBIT_META.slug),
+                json,
+                ui_loc,
+            )
         }
         "current" => {
             let (localizer, payload) = load_runtime_i18n(config_language);
@@ -105,10 +111,26 @@ pub fn build_export_locale_json(
                 fallback,
             };
             let json = export_merged_locale_json(&localizer, &meta)?;
-            Ok((format!("{}-{active}.json", CAELBIT_META.slug), json))
+            (
+                "common.prefs.language.export_current",
+                format!("{}-{active}.json", CAELBIT_META.slug),
+                json,
+                localizer,
+            )
         }
-        _ => Err("Unsupported export mode.".to_string()),
-    }
+        _ => return Err("Unsupported export mode.".to_string()),
+    };
+    let title = title_loc.t(title_key).trim_end_matches('…').to_string();
+    Ok((suggested, json, title))
+}
+
+#[cfg(test)]
+pub fn build_export_locale_json(
+    mode: &str,
+    config_language: &str,
+) -> Result<(String, String), String> {
+    let (suggested, json, _title) = build_export_locale_with_title(mode, config_language)?;
+    Ok((suggested, json))
 }
 
 #[cfg(test)]

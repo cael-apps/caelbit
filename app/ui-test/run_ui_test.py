@@ -15,9 +15,16 @@ shutil.copy(os.path.join(HERE, "mock.js"), SITE)
 # its Markdown into (readme-samples.json; a Rust test keeps the two the same).
 README_SAMPLES = json.load(open(os.path.join(HERE, "readme-samples.json"), encoding="utf-8"))
 open(os.path.join(SITE, "readme-samples.js"), "w", encoding="utf-8").write("window.__README_SAMPLES = " + json.dumps(README_SAMPLES) + ";\n")
+MOCK_LOCALES = {}
+LOCALES_DIR = os.path.join(HERE, "..", "locales")
+for _code in ("en-US", "en-GB", "ar", "uk", "ja"):
+    _loc_path = os.path.join(LOCALES_DIR, f"{_code}.json")
+    if os.path.isfile(_loc_path):
+        MOCK_LOCALES[_code] = json.load(open(_loc_path, encoding="utf-8")).get("strings", {})
+open(os.path.join(SITE, "mock-locales.js"), "w", encoding="utf-8").write("window.__MOCK_LOCALES = " + json.dumps(MOCK_LOCALES, ensure_ascii=False) + ";\n")
 html = open(os.path.join(SITE, "index.html"), encoding="utf-8").read()
 assert '<script src="app.js"></script>' in html
-html = html.replace('<script src="app.js"></script>', '<script src="readme-samples.js"></script>\n<script src="mock.js"></script>\n<script src="app.js"></script>')
+html = html.replace('<script src="app.js"></script>', '<script src="readme-samples.js"></script>\n<script src="mock-locales.js"></script>\n<script src="mock.js"></script>\n<script src="app.js"></script>')
 open(os.path.join(SITE, "index.html"), "w", encoding="utf-8").write(html)
 os.makedirs(SHOTS, exist_ok=True)
 

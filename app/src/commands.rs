@@ -126,10 +126,13 @@ pub async fn i18n_get(state: St<'_>) -> R<I18nBootPayload> {
 
 #[tauri::command(rename_all = "snake_case")]
 pub async fn i18n_set_language(state: St<'_>, language: String) -> R<I18nBootPayload> {
-    let saved = set_language_sanitized(&state, &language);
-    tauri::async_runtime::spawn_blocking(move || crate::i18n::load_runtime_i18n(&saved).1)
-        .await
-        .map_err(|e| e.to_string())
+    let app_state = Arc::clone(state.inner());
+    tauri::async_runtime::spawn_blocking(move || {
+        let saved = set_language_sanitized(&app_state, &language);
+        crate::i18n::load_runtime_i18n(&saved).1
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -157,29 +160,26 @@ pub async fn i18n_export_template(
     mode: String,
 ) -> R<Option<String>> {
     let config_language = state.settings_get().language;
-    let (suggested, json, dialog_title) = tauri::async_runtime::spawn_blocking(move || {
-        let (suggested, json) = crate::i18n::build_export_locale_json(&mode, &config_language)?;
-        let (localizer, _) = crate::i18n::load_runtime_i18n(&config_language);
-        let title_key = if mode == "english" {
-            "common.prefs.language.export_template"
-        } else {
-            "common.prefs.language.export_current"
-        };
-        let title = localizer.t(title_key).trim_end_matches('…').to_string();
-        Ok::<_, String>((suggested, json, title))
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    let (suggested, json, dialog_title, safe_dir) =
+        tauri::async_runtime::spawn_blocking(move || {
+            let (suggested, json, raw_title) =
+                crate::i18n::build_export_locale_with_title(&mode, &config_language)?;
+            let safe_title = sanitize_window_title(&raw_title);
+            let locales_dir = crate::i18n::CAELBIT_META.locales_dir();
+            let safe_dir = ensure_safe_dir(&locales_dir).ok().map(|()| locales_dir);
+            Ok::<_, String>((suggested, json, safe_title, safe_dir))
+        })
+        .await
+        .map_err(|e| e.to_string())??;
 
-    let locales_dir = crate::i18n::CAELBIT_META.locales_dir();
     let mut dialog = app
         .dialog()
         .file()
         .set_title(&dialog_title)
         .add_filter("JSON", &["json"])
         .set_file_name(&suggested);
-    if ensure_safe_dir(&locales_dir).is_ok() {
-        dialog = dialog.set_directory(&locales_dir);
+    if let Some(dir) = safe_dir {
+        dialog = dialog.set_directory(&dir);
     }
     let Some(fp) = dialog.blocking_save_file() else {
         return Ok(None);

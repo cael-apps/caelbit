@@ -341,10 +341,15 @@
     if (trimmed.toLowerCase() === 'system') return 'system';
     const normalized = trimmed.replace(/_/g, '-');
     if (!/^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/.test(normalized)) return 'system';
-    const parts = normalized.split('-');
-    return parts
+    const canonical = normalized
+      .split('-')
       .map((p, i) => (i === 0 ? p.toLowerCase() : p.length === 2 ? p.toUpperCase() : p.length === 4 ? p[0].toUpperCase() + p.slice(1).toLowerCase() : p.toLowerCase()))
       .join('-');
+    const lower = canonical.toLowerCase();
+    if (lower === 'no') return 'nb';
+    if (lower === 'zh-hans') return 'zh-CN';
+    if (lower === 'zh-hk' || lower === 'zh-hant') return 'zh-TW';
+    return canonical;
   }
   function i18nBootPayload() {
     const config_language = sanitizeConfigLanguage(M.settings.language);
@@ -357,10 +362,14 @@
       'common.prefs.language.heading': 'Language',
       'common.prefs.language.label': 'Display language',
       'common.prefs.language.system_default': 'System default ({locale})',
+      'common.prefs.language.badge_custom': 'Custom',
+      'common.prefs.language.badge_modified': 'Modified',
+      'common.prefs.language.description': 'Changes apply immediately. Drop customized .json catalogs into your locales folder to override or add languages.',
       'common.prefs.language.open_folder': 'Open Locales Folder',
       'common.prefs.language.export_template': 'Export Translation Template…',
       'common.prefs.language.export_current': 'Export Current Locale…',
       'common.prefs.language.reload': 'Reload Locales',
+      'common.prefs.language.warnings_title': 'Locale warnings',
       'common.prefs.language.reloaded': 'Locales reloaded.',
       'common.prefs.language.changed': 'Language updated to {language}.',
       'caelbit.toolbar.file': 'File',
@@ -372,6 +381,9 @@
       'caelbit.tabs.memory': 'Memory',
       'caelbit.tabs.log': 'Log',
     };
+    const allLocales = window.__MOCK_LOCALES && typeof window.__MOCK_LOCALES === 'object' ? window.__MOCK_LOCALES : null;
+    const enCatalog = allLocales && allLocales['en-US'] && typeof allLocales['en-US'] === 'object' ? allLocales['en-US'] : {};
+    const activeCatalog = allLocales && match.code !== 'en-US' && allLocales[match.code] && typeof allLocales[match.code] === 'object' ? allLocales[match.code] : {};
     const overrides = M.i18nStrings && typeof M.i18nStrings === 'object' ? M.i18nStrings : {};
     return {
       config_language,
@@ -379,7 +391,7 @@
       system_locale,
       dir: match.dir,
       available_locales: MOCK_LOCALES.map(l => ({ ...l })),
-      strings: Object.assign({}, baseStrings, overrides),
+      strings: Object.assign({}, baseStrings, enCatalog, activeCatalog, overrides),
       locales_dir_display: '%APPDATA%\\Cael\\CaelBit\\locales',
       shared_locales_dir_display: '%APPDATA%\\Cael\\locales',
       load_warnings: Array.isArray(M.i18nWarnings) ? M.i18nWarnings.map(w => ({ ...w })) : [],
@@ -965,7 +977,8 @@
     i18n_open_folder: () => {
       M.calls.push({ cmd: 'i18n_open_folder' });
     },
-    i18n_export_template: ({ mode }) => {
+    i18n_export_template: (args) => {
+      const mode = args && args.mode;
       M.calls.push({ cmd: 'i18n_export_template', mode });
       if (mode !== 'english' && mode !== 'current') throw 'Unsupported export mode.';
       if (M.i18nExportCancel) return null;
