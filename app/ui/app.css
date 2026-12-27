@@ -1655,6 +1655,8 @@ html[data-backdrop-blur="on"] .modal-back {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+  direction: ltr;
+  unicode-bidi: isolate;
 }
 
 .modal-body {
@@ -2021,6 +2023,14 @@ table.grid.mem td.chg {
 table.grid.mem td.chg::after {
   content: " •";
   font-size: 10px;
+}
+
+/* Mirror directional pager arrows in RTL (do NOT mirror #mem-back: ar.json uses literal "▶ رجوع"). */
+[dir="rtl"] #res-prev,
+[dir="rtl"] #res-next,
+[dir="rtl"] #ptr-prev,
+[dir="rtl"] #ptr-next {
+  transform: scaleX(-1);
 }
 
 .mem-inspect {

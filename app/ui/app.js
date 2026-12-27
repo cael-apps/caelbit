@@ -461,7 +461,7 @@
     const safeMsg = neutralizeBidi(message);
     const safeDetail = detail != null && String(detail).trim() ? neutralizeBidi(detail) : null;
     const body = [h('p', { text: safeMsg })];
-    if (safeDetail) body.push(h('pre', { class: 'modal-detail mono', text: safeDetail }));
+    if (safeDetail) body.push(h('pre', { class: 'modal-detail mono', dir: 'ltr', text: safeDetail }));
     const btns = [];
     if (safeDetail) {
       btns.push({ label: tStr('caelbit.dialog.copy_details', null, 'Copy details'), left: true, onClick: () => { copyText(safeDetail, 'the details'); return true; } });
@@ -510,7 +510,7 @@
     const btn = $('#btn-proc');
     btn.classList.toggle('on', !!a);
     $('#proc-label').textContent = a
-      ? tStr('caelbit.target.proc_label', { name: a.name, pid: a.pid, bits: a.bits }, `${a.name}  ·  pid ${a.pid}  ·  ${a.bits}-bit`)
+      ? tStr('caelbit.target.proc_label', { name: neutralizeBidi(a.name), pid: a.pid, bits: a.bits }, `${neutralizeBidi(a.name)}  ·  pid ${a.pid}  ·  ${a.bits}-bit`)
       : tStr('caelbit.target.choose_program', null, 'Choose a program…');
     // the game engine, when CaelBit recognises it
     $('#proc-label').title = a && a.engine ? tStr('caelbit.target.engine_title', { engine: a.engine }, `Game engine: ${a.engine}`) : '';
@@ -629,7 +629,7 @@
       const marker = tStr('caelbit.proc.this_table_marker', null, '(this table is for it)');
       for (const p of shown) {
         const item = h('div', { class: 'proc-item' + (p.pid === selPid ? ' sel' : ''), 'data-pid': p.pid },
-          h('span', { text: p.name + (wanted && p.name.toLowerCase() === wanted ? `   ${marker}` : '') }),
+          h('span', { text: neutralizeBidi(p.name) + (wanted && p.name.toLowerCase() === wanted ? `   ${marker}` : '') }),
           h('span', { class: 'pid', text: tStr('caelbit.proc.pid_label', { pid: p.pid }, `pid ${p.pid}`) }));
         item.addEventListener('click', () => { selPid = p.pid; updateSel(); });
         item.addEventListener('dblclick', () => { selPid = p.pid; doAttach(); });
@@ -1213,7 +1213,7 @@
       const cb = h('input', { type: 'checkbox', checked: frozen });
       const way = freezeWays().find(w => w[0] === freezeWay(entry));
       const wayMark = h('span', { class: 'frz-way', text: way[3], title: way[3] ? `${way[1]}. ${way[2]}` : null });
-      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', title: tStr('caelbit.table.copies_chip_title', null, 'Show or hide the linked copies'), text: '+' + tCount('caelbit.count.copies', copies.length) }) : null;
+      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', dir: 'auto', title: tStr('caelbit.table.copies_chip_title', null, 'Show or hide the linked copies'), text: '+' + tCount('caelbit.count.copies', copies.length) }) : null;
       const tr = indent(h('tr', { 'data-id': id, 'data-depth': depth, class: [frozen ? 'frozen' : '', S.entrySel.has(id) ? 'sel' : '', depth ? 'in-group' : ''].join(' ') },
         inOrder({
           freeze: h('td', { class: 'c-frz' }, cb, wayMark),
@@ -2168,7 +2168,7 @@
     };
     const label = items.length === 1
       ? tStr('caelbit.entry.set_value_one', { name: neutralizeBidi(items[0].entry.name) }, `New value for "${neutralizeBidi(items[0].entry.name)}":`)
-      : tStr('caelbit.entry.set_value_many', { count: tCount('caelbit.count.entries', items.length), places: tCount('caelbit.count.places', places) }, `New value for ${tCount('caelbit.count.entries', items.length)} (${tCount('caelbit.count.places', places)} in memory):`);
+      : tStr('caelbit.entry.set_value_many', { count: fmtInt(items.length), places: tCount('caelbit.count.places', places) }, `New value for ${fmtInt(items.length)} entries (${tCount('caelbit.count.places', places)} in memory):`);
     let m;
     inp.addEventListener('keydown', async e => {
       if (e.key !== 'Enter') return;
@@ -2895,11 +2895,12 @@
 
   function saveAsMenu() {
     const anchor = $('#btn-menu-file');
-    const r = anchor ? anchor.getBoundingClientRect() : { left: 12, bottom: 38 };
-    openMenu(r.left, r.bottom + 2, [
+    const isRtl = document.documentElement.dir === 'rtl';
+    const r = anchor ? anchor.getBoundingClientRect() : { left: 12, right: 12, bottom: 38 };
+    openMenu(isRtl ? r.right : r.left, r.bottom + 2, [
       { label: tStr('caelbit.menu.save_as_toml', null, 'Save As Table (.toml)…'), title: tStr('caelbit.menu.save_as_toml_desc', null, 'The table as a TOML text file. Its extensions remain separate files next to it.'), action: () => tableSave(true, 'table') },
       { label: tStr('caelbit.menu.save_as_zip', null, 'Save As One-File Package (.zip)…'), title: tStr('caelbit.menu.save_as_zip_desc', null, 'The table, its extensions, and its readmes bundled in one ZIP file.'), action: () => tableSave(true, 'one_file') },
-    ], tStr('caelbit.menu.save_as_title', null, 'Save As'));
+    ], tStr('caelbit.menu.save_as_title', null, 'Save As'), { alignEnd: isRtl });
   }
 
   async function tableSave(saveAs, kind = null) {
@@ -3143,9 +3144,23 @@
       }));
     }
     const total = out.total;
-    $('#ptr-count').textContent = total
-      ? tCount('caelbit.count.chains', total) + (out.target != null ? ` → ${hexA(out.target)}` : '')
-      : (out.target != null ? tStr('caelbit.pointer.no_chains', null, 'No pointer chains') : tStr('caelbit.pointer.no_scan_yet', null, 'No pointer scan yet'));
+    const isRtl = document.documentElement.dir === 'rtl';
+    const ptrCountEl = $('#ptr-count');
+    if (total) {
+      if (out.target != null) {
+        const arrow = isRtl ? ' ← ' : ' → ';
+        ptrCountEl.replaceChildren(
+          document.createTextNode(tCount('caelbit.count.chains', total) + arrow),
+          h('span', { dir: 'ltr', class: 'mono', text: hexA(out.target) }),
+        );
+      } else {
+        ptrCountEl.textContent = tCount('caelbit.count.chains', total);
+      }
+    } else {
+      ptrCountEl.textContent = out.target != null
+        ? tStr('caelbit.pointer.no_chains', null, 'No pointer chains')
+        : tStr('caelbit.pointer.no_scan_yet', null, 'No pointer scan yet');
+    }
     const pages = Math.max(1, Math.ceil(total / PAGE));
     $('#ptr-range').textContent = total > PAGE
       ? tStr('caelbit.scan.range', { start: fmtInt(S.ptr.page * PAGE + 1), end: fmtInt(Math.min(total, (S.ptr.page + 1) * PAGE)), total: fmtInt(total) }, `${fmtInt(S.ptr.page * PAGE + 1)}–${fmtInt(Math.min(total, (S.ptr.page + 1) * PAGE))}`)
@@ -3793,9 +3808,9 @@
   // ------------------------------------------------------------------ settings
   // The "Let Claude use CaelBit" part of Settings. Unlike the rest of the dialog it works at once
   // (it starts or stops a connection), so it has buttons instead of tick boxes.
-  function claudeSection(first, onUpdate) {
+  function claudeSection(first, onUpdate, initialMoreOpen = false, onMoreToggle = null) {
     const box = h('div', { class: 'claude-box', id: 'claude-box' });
-    let moreOpen = false;
+    let moreOpen = !!initialMoreOpen;
     const run = async (cmd, args) => {
       try {
         const next = await invoke(cmd, args);
@@ -3861,7 +3876,10 @@
             h('span', { class: 'k', text: tStr('caelbit.claude.key', null, 'Key') }), h('span', { id: 'claude-key', class: 'mono v', dir: 'ltr', text: c.token ? '••••••••••••' + c.token.slice(-4) : '' }), h('span', { class: 'claude-btns' }, copyKey, newKey),
             h('span', { class: 'k', text: tStr('caelbit.claude.port', null, 'Port') }), h('span', {}, port), h('span', {}, usePort)),
           h('span', { class: 'muted small', text: tStr('caelbit.claude.more_help', null, 'The key protects this local MCP connection. Change the port only if another program already uses it.') }));
-        more.addEventListener('toggle', () => { moreOpen = more.open; });
+        more.addEventListener('toggle', () => {
+          moreOpen = more.open;
+          if (onMoreToggle) onMoreToggle(moreOpen);
+        });
         kids.push(more);
       }
       box.replaceChildren(...kids);
@@ -4017,7 +4035,7 @@
   let ramTimer = null;
   let ramBusy = false;
   function fmtMb(bytes) {
-    return `${Math.max(1, Math.round(Number(bytes || 0) / (1024 * 1024)))} MB`;
+    return `${fmtInt(Math.max(1, Math.round(Number(bytes || 0) / (1024 * 1024))))} MB`;
   }
   async function sampleRamOnce() {
     if (!S.showRamMetrics || document.hidden || ramBusy) return;
@@ -4136,6 +4154,14 @@
     updateScanUi(!!(S.job && S.job.running && S.job.kind === 'scan'));
     renderResults();
     renderTable();
+    for (const c of COLS) {
+      const th = colHead(c);
+      if (!th) continue;
+      const baseTitle = th.getAttribute('data-i18n-title') ? tStr(th.getAttribute('data-i18n-title'), null, '') : '';
+      th.title = [baseTitle, tStr('caelbit.table.col_move_hint', null, 'Drag to move this column. Right-click for the list of columns.')].filter(Boolean).join('\n');
+      const grip = $('.col-grip', th);
+      if (grip) grip.title = tStr('caelbit.table.col_drag_hint', null, 'Drag to resize this column. Double-click for default width.');
+    }
     refreshTableValues();
     renderPointers({ rows: S.ptrRows, total: S.ptr.total, target: S.ptrTarget, value_type: S.ptrVt });
     S.mem.layout = '';
@@ -4207,6 +4233,7 @@
       gpuAccel: st.gpu_acceleration ? 'on' : 'off',
       ramMetrics: st.show_ram_metrics ? 'on' : 'off',
       colsReset: false,
+      claudeMoreOpen: false,
       focusId: '',
       chosenLanguageLabel: '',
     };
@@ -4407,7 +4434,12 @@
             h('h4', { class: 'prefs-pane-title', text: tStr('caelbit.prefs.cat_security', null, 'Security') }),
             h('div', { class: 'settings-row' }, note, forgetBtn),
             h('p', { class: 'muted small', text: tStr('caelbit.prefs.security_desc', null, 'CaelBit is offline-first with zero telemetry, uses GPU-off software rendering, and runs its WebView in an ephemeral/incognito profile cleaned up on exit.') }),
-            claudeSection(state.claude, next => { state.claude = next; })),
+            claudeSection(
+              state.claude,
+              next => { state.claude = next; },
+              state.claudeMoreOpen,
+              open => { state.claudeMoreOpen = open; },
+            )),
         },
       ];
 
@@ -4427,7 +4459,14 @@
               const next = await invoke('i18n_set_language', { language });
               if (seq !== i18nSeq) return;
               applyLanguagePayload(next, { focusLanguageSelect: true, announceChanged: true });
-            } catch (e) { fail(e); }
+            } catch (e) {
+              if (seq !== i18nSeq) return;
+              const sel = modalRef.box ? $('#pref-language-select', modalRef.box) : null;
+              if (sel) sel.value = window.CaelI18n?.getPayload?.()?.config_language || 'system';
+              const statusEl = modalRef.box ? $('#pref-language-status', modalRef.box) : null;
+              if (statusEl) statusEl.textContent = '';
+              fail(e);
+            }
           },
           onReload: async () => {
             const seq = ++i18nSeq;
@@ -4435,7 +4474,12 @@
               const next = await invoke('i18n_reload');
               if (seq !== i18nSeq) return;
               applyLanguagePayload(next, { focusLanguageSelect: true, announceReloaded: true });
-            } catch (e) { fail(e); }
+            } catch (e) {
+              if (seq !== i18nSeq) return;
+              const statusEl = modalRef.box ? $('#pref-language-status', modalRef.box) : null;
+              if (statusEl) statusEl.textContent = '';
+              fail(e);
+            }
           },
           onOpenFolder: async () => {
             try { await invoke('i18n_open_folder'); } catch (e) { fail(e); }
@@ -5773,8 +5817,10 @@
     window.removeEventListener('resize', closeMenu);
   }
 
-  function openMenu(x, y, items, title) {
+  function openMenu(x, y, items, title, opts = {}) {
     closeMenu();
+    const isRtl = document.documentElement.dir === 'rtl';
+    const alignEnd = Boolean(opts && opts.alignEnd);
     const c = { layers: [], subTimer: null };
     ctx = c;
 
@@ -5800,7 +5846,7 @@
         h('span', { class: 'ck', text: it.checked ? '✓' : '' }),
         h('span', { class: 'lb', text: it.label }),
         h('span', { class: 'sc', text: it.shortcut || '' }),
-        h('span', { class: 'sub', text: it.items ? '▸' : '' }));
+        h('span', { class: 'sub', text: it.items ? (isRtl ? '◂' : '▸') : '' }));
         const idx = layer.items.length;
         layer.items.push({ it, row, disabled });
         row.addEventListener('mouseenter', () => setActive(layer, idx, true));
@@ -5812,12 +5858,18 @@
       document.body.append(el);
       c.layers.push(layer);
       const r = el.getBoundingClientRect();
-      let left = x, top = y;
+      let left = alignEnd && level === 0 ? x - r.width : x;
+      let top = y;
       if (anchor) {
         const a = anchor.getBoundingClientRect();
-        left = a.right - 3;
         top = a.top - 5;
-        if (left + r.width > innerWidth - 4) left = a.left - r.width + 3;
+        if (isRtl) {
+          left = a.left - r.width + 3;
+          if (left < 4) left = a.right - 3;
+        } else {
+          left = a.right - 3;
+          if (left + r.width > innerWidth - 4) left = a.left - r.width + 3;
+        }
       }
       if (left + r.width > innerWidth - 4) left = innerWidth - r.width - 4;
       if (top + r.height > innerHeight - 4) top = innerHeight - r.height - 4;
@@ -5875,13 +5927,15 @@
     c.onKey = e => {
       const layer = c.layers[c.layers.length - 1];
       const handled = () => { e.preventDefault(); e.stopPropagation(); };
+      const openKey = isRtl ? 'ArrowLeft' : 'ArrowRight';
+      const closeKey = isRtl ? 'ArrowRight' : 'ArrowLeft';
       switch (e.key) {
         case 'ArrowDown': handled(); moveActive(layer, 1, layer.active < 0); break;
         case 'ArrowUp': handled(); moveActive(layer, -1, layer.active < 0); break;
         case 'Home': handled(); moveActive(layer, 1, true); break;
         case 'End': handled(); moveActive(layer, -1, true); break;
-        case 'ArrowRight': handled(); if (layer.active >= 0) openSub(layer, layer.active, true); break;
-        case 'ArrowLeft':
+        case openKey: handled(); if (layer.active >= 0) openSub(layer, layer.active, true); break;
+        case closeKey:
           handled();
           if (c.layers.length > 1) c.layers.pop().el.remove();
           break;
@@ -6063,7 +6117,7 @@
     const text = await promptBox({
       title: tStr('caelbit.mem.change_btn', null, 'Change'),
       label: addrs.length > 1
-        ? tStr('caelbit.entry.set_value_many', { count: tCount('caelbit.count.entries', addrs.length), places: tCount('caelbit.count.places', addrs.length) }, `New value for ${addrs.length} addresses:`)
+        ? tStr('caelbit.entry.set_value_many', { count: fmtInt(addrs.length), places: tCount('caelbit.count.places', addrs.length) }, `New value for ${fmtInt(addrs.length)} entries (${tCount('caelbit.count.places', addrs.length)} in memory):`)
         : tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
       placeholder: tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
       okLabel: tStr('caelbit.mem.change_btn', null, 'Change'),
@@ -6540,6 +6594,7 @@
       h('span', { id: 'table-name', text: neutralizeBidi(S.tableName || tStr('caelbit.table.untitled', null, 'Untitled table')) }),
       h('span', {
         id: 'table-version',
+        dir: 'ltr',
         class: `table-version${S.tableVersion ? '' : ' hidden'}`,
         title: tStr('caelbit.toolbar.table_version_title', null, "The table's version"),
         text: S.tableVersion ? `· v${S.tableVersion}` : '',
@@ -6733,9 +6788,10 @@
     $('nav.tabs').addEventListener('keydown', e => {
       const idx = tabs.indexOf(document.activeElement);
       if (idx < 0) return;
+      const isRtl = document.documentElement.dir === 'rtl';
       let next = -1;
-      if (e.key === 'ArrowRight') next = (idx + 1) % tabs.length;
-      else if (e.key === 'ArrowLeft') next = (idx - 1 + tabs.length) % tabs.length;
+      if (e.key === (isRtl ? 'ArrowLeft' : 'ArrowRight')) next = (idx + 1) % tabs.length;
+      else if (e.key === (isRtl ? 'ArrowRight' : 'ArrowLeft')) next = (idx - 1 + tabs.length) % tabs.length;
       else if (e.key === 'Home') next = 0;
       else if (e.key === 'End') next = tabs.length - 1;
       if (next >= 0) {
