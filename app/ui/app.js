@@ -4946,7 +4946,7 @@
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.17.1' }))),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.17.2' }))),
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,

@@ -8,6 +8,11 @@ Release automation reads each `## <version>` section directly as the release not
 
 ## [Unreleased]
 
+## 0.17.2
+
+### Fixed
+- **Linux ARM64 Memory & Module Discovery:** Fixed `/proc/<pid>/maps` parsing in `caelbit-core` (`process/linux.rs`) dropping valid `aarch64` userspace mappings above `0x8000_0000_0000` (such as PIE binaries at `0xaaaa...` and high userspace regions up to `0x0000_ffff_ffff_ffff`), restricting the ceiling filter to kernel-space/non-`i64` offsets (`> i64::MAX`) while still skipping `[vvar*]` and `[vsyscall]`.
+
 ## 0.17.1
 
 ### Added

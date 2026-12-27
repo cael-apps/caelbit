@@ -46,37 +46,44 @@ struct MapLine {
     path: String,
 }
 
+fn parse_maps(text: &str) -> Vec<MapLine> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut it = line.split_whitespace();
+        let (Some(range), Some(perms)) = (it.next(), it.next()) else {
+            continue;
+        };
+        let _offset = it.next();
+        let _dev = it.next();
+        let _inode = it.next();
+        let path = it.collect::<Vec<_>>().join(" ");
+        let Some((a, b)) = range.split_once('-') else {
+            continue;
+        };
+        let (Ok(start), Ok(end)) = (u64::from_str_radix(a, 16), u64::from_str_radix(b, 16)) else {
+            continue;
+        };
+        if start > i64::MAX as u64
+            || end <= start
+            || path.starts_with("[vvar")
+            || path == "[vsyscall]"
+        {
+            continue;
+        }
+        out.push(MapLine {
+            start,
+            end,
+            perms: perms.to_string(),
+            path,
+        });
+    }
+    out
+}
+
 impl LinuxProcess {
     fn maps(&self) -> Vec<MapLine> {
         let text = fs::read_to_string(format!("/proc/{}/maps", self.pid)).unwrap_or_default();
-        let mut out = Vec::new();
-        for line in text.lines() {
-            let mut it = line.split_whitespace();
-            let (Some(range), Some(perms)) = (it.next(), it.next()) else {
-                continue;
-            };
-            let _offset = it.next();
-            let _dev = it.next();
-            let _inode = it.next();
-            let path = it.collect::<Vec<_>>().join(" ");
-            let Some((a, b)) = range.split_once('-') else {
-                continue;
-            };
-            let (Ok(start), Ok(end)) = (u64::from_str_radix(a, 16), u64::from_str_radix(b, 16))
-            else {
-                continue;
-            };
-            if start >= 0x8000_0000_0000 || path.starts_with("[vvar") || path == "[vsyscall]" {
-                continue;
-            }
-            out.push(MapLine {
-                start,
-                end,
-                perms: perms.to_string(),
-                path,
-            });
-        }
-        out
+        parse_maps(&text)
     }
 }
 
@@ -149,5 +156,29 @@ impl MemoryAccess for LinuxProcess {
                 .unwrap_or(false),
             Err(_) => false,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_maps_keeps_aarch64_userspace_and_skips_kernel_or_invalid() {
+        let sample = "\
+aaaab1230000-aaaab1240000 r-xp 00000000 08:01 123 /tmp/testtarget
+ffffa0000000-ffffa0010000 rw-p 00000000 00:00 0 [stack]
+ffffb0000000-ffffb0004000 r--p 00000000 00:00 0 [vvar]
+ffffffffff600000-ffffffffff601000 --xp 00000000 00:00 0 [vsyscall]
+555500001000-555500001000 rw-p 00000000 00:00 0 /tmp/empty
+555500002000-555500001000 rw-p 00000000 00:00 0 /tmp/inverted
+badline
+";
+        let maps = parse_maps(sample);
+        assert_eq!(maps.len(), 2);
+        assert_eq!(maps[0].start, 0xaaaa_b123_0000);
+        assert_eq!(maps[0].path, "/tmp/testtarget");
+        assert_eq!(maps[1].start, 0xffff_a000_0000);
+        assert_eq!(maps[1].path, "[stack]");
     }
 }

@@ -256,7 +256,7 @@ source = "git+https://github.com/cael-apps/cael-kit?tag=v0.6.1#755baf842285bc014
 
 [[package]]
 name = "caelbit"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "cael-core",
@@ -277,7 +277,7 @@ dependencies = [
 
 [[package]]
 name = "caelbit-app"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "cael-core",
@@ -290,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "caelbit-core"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "anyhow",
  "flate2",
@@ -309,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "caelbit-mcp"
-version = "0.17.1"
+version = "0.17.2"
 dependencies = [
  "base64 0.22.1",
  "caelbit-app",
