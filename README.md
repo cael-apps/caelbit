@@ -53,7 +53,7 @@ CaelBit is designed to be safe when opening tables, extensions, readmes, and `.C
   - If the archive includes `WebView2Loader.dll` (GNU toolchain builds), keep it in the same folder as `CaelBit.exe`.
   - CaelBit uses Microsoft Edge WebView2 (built into Windows 11 and most Windows 10 PCs). If missing, install Microsoft's Evergreen Bootstrapper: <https://developer.microsoft.com/microsoft-edge/webview2/>
   - To uninstall, delete the folder.
-- **Linux (`x64` / `ARM64`):** Download `caelbit-linux-x64.tar.gz` (or `caelbit-linux-arm64.tar.gz`) from [GitHub Releases](https://github.com/cael-apps/caelbit/releases), ensure GTK 3 and WebKitGTK 4.1 are installed (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0`), extract, and run `./caelbit`.
+- **Linux (`x64` / `ARM64`):** Download `caelbit-linux-x64.tar.gz` (or `caelbit-linux-arm64.tar.gz`) — or the corresponding `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/RHEL/openSUSE) package — from [GitHub Releases](https://github.com/cael-apps/caelbit/releases), ensure GTK 3 and WebKitGTK 4.1 are installed (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0`), extract (or install), and run `caelbit`.
 - **Winget (Windows, when published):**
   ```powershell
   winget install Cael.CaelBit

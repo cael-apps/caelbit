@@ -2,6 +2,8 @@ import os, re, shutil, subprocess, sys, tempfile, time, json
 from playwright.sync_api import sync_playwright, expect
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.abspath(os.path.join(HERE, "..", "..", "scripts", "ci")))
+import cael_ui_conformance as conf
 UI = os.path.join(HERE, "..", "ui")
 # /tmp where there is one (the pipeline keeps the screenshots from there); on Windows, the
 # user's own temporary folder
@@ -5027,6 +5029,67 @@ try:
         wait_js(page, "(document.getElementById('pref-themes-status')?.textContent || '').includes('default-custom.css')")
         page.click(".modal button:has-text('Cancel')")
         expect(page.locator(".modal")).to_have_count(0)
+
+        step("tier 2 conformance: shared cael_ui_conformance assertions")
+        conf.assert_atkinson_fonts_loaded(
+            page,
+            ui_selector="#toolbar",
+            mono_selector="#status-summary",
+            expect_mono=True,
+        )
+        conf.assert_no_raw_i18n_leaks(page, extra_prefixes=("caelbit",))
+        conf.assert_no_bidi_override_leaks(page)
+        conf.assert_forced_colors_and_reduced_motion(page)
+
+        page.keyboard.press("Control+,")
+        expect(page.locator(".modal > h3")).to_have_text("Preferences")
+        conf.assert_prefs_categories_sorted(page, tab_selector=".prefs-cat")
+        page.click(".prefs-cat[data-cat='appearance']")
+        conf.assert_12_themes_and_localized_names(
+            page,
+            select_selector="#set-color-theme",
+            expect_localized_default_diff=False,
+        )
+        page.click(".prefs-cat[data-cat='language']")
+        expect(page.locator("#pref-language-select")).to_be_visible()
+        conf.assert_47_locale_selector(
+            page,
+            select_selector="#pref-language-select",
+            lang_tab_selector=".prefs-cat[data-cat='language']",
+        )
+
+        def switch_locale(code):
+            page.select_option("#pref-language-select", code)
+            wait_js(page, f"document.documentElement.lang === {json.dumps(code)}")
+
+        switch_locale("ar")
+        conf.assert_rtl_chrome_and_ltr_isolates(
+            page,
+            ltr_selectors=("#res-wrap", "#entry-table", "#ptr-table", ".mem-main", "#log-list"),
+            expected_lang="ar",
+        )
+        conf.assert_cldr_plurals(page, "caelbit.count.entries", switch_locale)
+        switch_locale("de-CH")
+        merged_de_ch = {**MOCK_LOCALES.get("de-DE", {}), **MOCK_LOCALES.get("de-CH", {})}
+        conf.assert_de_ch_zero_eszett(page, merged_de_ch)
+        page.select_option("#pref-language-select", "system")
+        wait_js(page, "document.documentElement.lang === 'en-US' && document.documentElement.dir === 'ltr'")
+        page.click(".modal button:has-text('Cancel')")
+        expect(page.locator(".modal")).to_have_count(0)
+
+        page.locator("#btn-menu-commands").focus()
+        page.keyboard.press("Control+k")
+        expect(page.locator(".modal > h3")).to_have_text("Command Palette")
+        conf.assert_modal_a11y_and_focus_trap(
+            page,
+            ".modal",
+            "#app",
+            trigger_selector="#btn-menu-commands",
+            expected_role="dialog",
+            press_escape_to_close=True,
+        )
+        conf.assert_no_raw_i18n_leaks(page, extra_prefixes=("caelbit",))
+        conf.assert_no_bidi_override_leaks(page)
         browser.close()
 finally:
     srv.terminate()

@@ -8,6 +8,9 @@ Release automation reads each `## <version>` section directly as the release not
 
 ## [Unreleased]
 
+### Changed
+- **Tier 2 UI Conformance & Linux Packaging Alignment:** Vendored the shared `scripts/ci/cael_ui_conformance.py` module into `app/ui-test/run_ui_test.py` and CI self-tests (covering full-DOM raw i18n/BiDi leak scans, all 9 CLDR plural locales, merged `de-CH` zero-`ß` checks, `forced-colors` / `prefers-reduced-motion`, 12-theme ordering, and `Tab`/`Shift+Tab` modal focus traps), added Linux `.deb` and `.rpm` packaging (`packaging/linux/caelbit.desktop`, `app/Cargo.toml`), and wired `CHANGELOG.md` release-notes extraction into `.github/workflows/release.yml`.
+
 ## 0.17.2
 
 ### Fixed

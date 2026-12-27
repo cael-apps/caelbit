@@ -118,6 +118,8 @@ for line in sys.stdin:
     python3 -I scripts/ci/test_pipeline_result.py
     python3 -I scripts/ci/test_already_passed.py
     python3 -I scripts/ci/already_passed.py --self-test
+    python3 -I scripts/ci/check_locales.py --self-test
+    python3 -I scripts/ci/cael_ui_conformance.py --self-test
     python3 -I scripts/ci/privacy_check.py --self-test
     ;;
 

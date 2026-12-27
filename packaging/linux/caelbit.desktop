@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=CaelBit
+GenericName=Memory Scanner & Table Editor
+Comment=Fast, single-binary offline memory scanner and table editor
+Exec=/usr/bin/caelbit
+Icon=caelbit
+Terminal=false
+Categories=Utility;Development;
+StartupNotify=true

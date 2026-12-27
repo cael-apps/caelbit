@@ -1,9 +1,11 @@
 [package]
 name = "caelbit"
-description = "CaelBit memory editor"
+description = "Fast, single-binary offline memory scanner and table editor for Windows and Linux"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+readme = "../README.md"
+repository = "https://github.com/cael-apps/caelbit"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -36,3 +38,47 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 webview2-com = "0.39"
+
+[package.metadata.deb]
+maintainer = "vrabant <3385399+vrabant@users.noreply.github.com>"
+copyright = "2026, CaelBit Contributors"
+license-file = ["../LICENSE", "0"]
+extended-description = "Fast, single-binary offline memory scanner and table editor for single-player PC games on Windows and Linux."
+depends = "$auto, fontconfig, xdg-utils"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/caelbit", "usr/bin/caelbit", "755"],
+    ["target/release/caelbit-claude", "usr/bin/caelbit-claude", "755"],
+    ["../packaging/linux/caelbit.desktop", "usr/share/applications/caelbit.desktop", "644"],
+    ["../assets/icon-source.png", "usr/share/icons/hicolor/512x512/apps/caelbit.png", "644"],
+    ["../THIRD_PARTY_LICENSES.md", "usr/share/doc/caelbit/THIRD_PARTY_LICENSES.md", "644"],
+    ["../README.md", "usr/share/doc/caelbit/README.md", "644"],
+    ["../examples/example-table.toml", "usr/share/doc/caelbit/examples/example-table.toml", "644"],
+    ["../examples/example-table.md", "usr/share/doc/caelbit/examples/example-table.md", "644"],
+    ["../examples/example-extension.rhai", "usr/share/doc/caelbit/examples/example-extension.rhai", "644"],
+    ["../examples/example-extension.md", "usr/share/doc/caelbit/examples/example-extension.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+auto-req = "no"
+assets = [
+    { source = "target/release/caelbit", dest = "/usr/bin/caelbit", mode = "755" },
+    { source = "target/release/caelbit-claude", dest = "/usr/bin/caelbit-claude", mode = "755" },
+    { source = "packaging/linux/caelbit.desktop", dest = "/usr/share/applications/caelbit.desktop", mode = "644" },
+    { source = "assets/icon-source.png", dest = "/usr/share/icons/hicolor/512x512/apps/caelbit.png", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/doc/caelbit/LICENSE", mode = "644", doc = true },
+    { source = "THIRD_PARTY_LICENSES.md", dest = "/usr/share/doc/caelbit/THIRD_PARTY_LICENSES.md", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/caelbit/README.md", mode = "644", doc = true },
+    { source = "examples/example-table.toml", dest = "/usr/share/doc/caelbit/examples/example-table.toml", mode = "644", doc = true },
+    { source = "examples/example-table.md", dest = "/usr/share/doc/caelbit/examples/example-table.md", mode = "644", doc = true },
+    { source = "examples/example-extension.rhai", dest = "/usr/share/doc/caelbit/examples/example-extension.rhai", mode = "644", doc = true },
+    { source = "examples/example-extension.md", dest = "/usr/share/doc/caelbit/examples/example-extension.md", mode = "644", doc = true },
+]
+
+[package.metadata.generate-rpm.requires]
+"libgtk-3.so.0()(64bit)" = "*"
+"libwebkit2gtk-4.1.so.0()(64bit)" = "*"
+"libsoup-3.0.so.0()(64bit)" = "*"
+fontconfig = "*"
+xdg-utils = "*"
