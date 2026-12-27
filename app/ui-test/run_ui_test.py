@@ -4576,9 +4576,9 @@ try:
         expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "appearance")
         page.locator(".prefs-cat[data-cat='appearance']").focus()
         page.keyboard.press("ArrowDown")
-        expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "table")
+        expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "behavior")
         page.keyboard.press("End")
-        expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "security")
+        expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "table")
         page.keyboard.press("Home")
         expect(page.locator(".prefs-cat[aria-current='page']")).to_have_attribute("data-cat", "appearance")
         expect(page.locator("#set-theme-mode")).to_be_visible()
@@ -4846,6 +4846,58 @@ try:
         wait_js(page, "!document.title.startsWith('● ')")
         page.evaluate("window.__MOCK.emit('file-dropped', { token: 100, kind: 'table', name: 'Dropped.toml' });")
         wait_js(page, "window.__MOCK.calls.some(c => c.cmd === 'drop_accept' && c.token === 100)")
+
+        step("wave 4: localization, RTL layout, plurals, sparse delta, and live switching")
+        page.keyboard.press("Control+,")
+        expect(page.locator(".modal > h3")).to_have_text("Preferences")
+        cat_order = page.eval_on_selector_all(".prefs-cat", "els => els.map(e => e.dataset.cat)")
+        assert cat_order == ["appearance", "behavior", "language", "performance", "security", "table"], cat_order
+        expect(page.locator(".prefs-cat[data-cat='language'] svg")).to_have_count(1)
+        # Make an uncommitted edit in Appearance before switching languages live
+        orig_boost = page.locator("#set-boost-contrast").is_checked()
+        page.locator("#set-boost-contrast").set_checked(not orig_boost)
+        page.click(".prefs-cat[data-cat='language']")
+        expect(page.locator("#pref-language-select")).to_be_visible()
+        # Live switch to Arabic (RTL)
+        page.select_option("#pref-language-select", "ar")
+        wait_js(page, "document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'")
+        expect(page.locator("#pref-language-select")).to_be_focused()
+        expect(page.locator("#mem-back")).to_have_text("▶ رجوع")
+        mem_back_transform = page.evaluate("getComputedStyle(document.getElementById('mem-back')).transform")
+        assert mem_back_transform in ("none", "matrix(1, 0, 0, 1, 0, 0)"), mem_back_transform
+        expect(page.locator(".mem-main")).to_have_attribute("dir", "ltr")
+        expect(page.locator("#res-empty")).to_have_attribute("dir", "auto")
+        expect(page.locator("#mem-empty")).to_have_attribute("dir", "auto")
+        # Arabic 6-form plural check via CaelI18n.t
+        ar_plurals = page.evaluate("[0, 1, 2, 3, 11, 100].map(n => window.CaelI18n.t('caelbit.count.entries', { count: n }))")
+        assert len(set(ar_plurals)) == 6, ar_plurals
+        # Uncommitted edit survives live language switch
+        page.click(".prefs-cat[data-cat='appearance']")
+        assert page.locator("#set-boost-contrast").is_checked() is (not orig_boost), "uncommitted edit lost on live language switch"
+        # Live switch to Ukrainian (4-form plurals)
+        page.click(".prefs-cat[data-cat='language']")
+        page.select_option("#pref-language-select", "uk")
+        wait_js(page, "document.documentElement.lang === 'uk' && document.documentElement.dir === 'ltr'")
+        uk_plurals = page.evaluate("[1, 2, 5, 1.5].map(n => window.CaelI18n.t('caelbit.count.entries', { count: n }))")
+        assert len(set(uk_plurals)) == 4, uk_plurals
+        # Live switch to Japanese
+        page.select_option("#pref-language-select", "ja")
+        wait_js(page, "document.documentElement.lang === 'ja' && document.documentElement.dir === 'ltr'")
+        ja_plural = page.evaluate("window.CaelI18n.t('caelbit.count.entries', { count: 3 })")
+        assert "3" in ja_plural, ja_plural
+        # Live switch to en-GB sparse delta (overrides Behaviour / Colour theme, falls back otherwise)
+        page.select_option("#pref-language-select", "en-GB")
+        wait_js(page, "document.documentElement.lang === 'en-GB' && document.documentElement.dir === 'ltr'")
+        expect(page.locator(".prefs-cat[data-cat='behavior'] .prefs-nav-label")).to_have_text("Behaviour")
+        assert page.evaluate("window.CaelI18n.t('caelbit.prefs.color_theme')") == "Colour theme"
+        assert page.evaluate("window.CaelI18n.t('caelbit.prefs.cat_appearance')") == "Appearance"
+        # Switch back to system / en-US and cancel uncommitted Preferences edit
+        page.select_option("#pref-language-select", "system")
+        wait_js(page, "document.documentElement.lang === 'en-US' && document.documentElement.dir === 'ltr'")
+        expect(page.locator(".prefs-cat[data-cat='behavior'] .prefs-nav-label")).to_have_text("Behavior")
+        expect(page.locator("#mem-back")).to_have_text("◀ Back")
+        page.click(".modal button:has-text('Cancel')")
+        expect(page.locator(".modal")).to_have_count(0)
         browser.close()
 finally:
     srv.terminate()

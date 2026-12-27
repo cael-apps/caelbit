@@ -464,7 +464,7 @@
     if (safeDetail) body.push(h('pre', { class: 'modal-detail mono', dir: 'ltr', text: safeDetail }));
     const btns = [];
     if (safeDetail) {
-      btns.push({ label: tStr('caelbit.dialog.copy_details', null, 'Copy details'), left: true, onClick: () => { copyText(safeDetail, 'the details'); return true; } });
+      btns.push({ label: tStr('caelbit.dialog.copy_details', null, 'Copy details'), left: true, onClick: () => { copyText(safeDetail, tStr('caelbit.dialog.details_label', null, 'the details')); return true; } });
     }
     if (buttons && buttons.length) btns.push(...buttons);
     else btns.push({ label: tStr('common.dialog.close', null, 'Close'), kind: 'primary' });
@@ -591,6 +591,7 @@
       const st = $('#status-text');
       st.textContent = tStr('caelbit.proc.not_running_status', { program: neutralizeBidi(sug.program) }, `This table is for ${neutralizeBidi(sug.program)}, which isn't running. Start the game, then choose it with "Choose a program".`);
       st.className = '';
+      st.dataset.custom = '1';
       return;
     }
     const text = sug.attached_to
@@ -1068,7 +1069,12 @@
   const withoutGone = ids => ids.filter(id => !isGone(id));
   const noneReadText = () => tStr('caelbit.table.none_read', null, 'None of these can be read right now');
   /** What is said about `n` entries that were left out of something for several (nothing for 0). */
-  const leftAlone = n => (n ? tStr('caelbit.table.left_alone', { entries: tCount('caelbit.count.entries', n) }, `${tCount('caelbit.count.entries', n)} could not be read right now and skipped.`) : '');
+  const leftAlone = (n, present = false) => {
+    if (!n) return '';
+    const key = present ? 'caelbit.table.left_alone_present' : 'caelbit.table.left_alone';
+    const verb = present ? (n === 1 ? 'is' : 'are') : (n === 1 ? 'was' : 'were');
+    return tStr(key, { count: n }, `${tCount('caelbit.count.entries', n)} can't be read right now and ${verb} left alone.`);
+  };
   const entryFrozen = id => {
     const v = S.vals.get(id);
     if (v) return v.frozen;
@@ -1130,13 +1136,18 @@
   // ---- a multiplier: how many times larger a game keeps a number than it shows it. An entry that
   // has one (entry.multiplier) shows and takes the game's number, and so does everything else in
   // the table; what is in memory comes with the value (in_memory), for the hints.
+  const noCommasHint = () => tStr('caelbit.entry.no_commas_hint', null, 'Type it without commas between the thousands. Decimals can have a point or a comma in front, as in 1.5 or 1,5.');
   /** The multiplier a text stands for, or null for none (nothing typed, or 1). A sentence is thrown
    *  for a text that can't be one; the back end has the same limits. */
   const multiplierOf = text => {
     if (!text.trim()) return null;
     const n = numberOf(text);
     const fits = n != null && n > 0 && n < 1e15 && Number(n.toFixed(15)) === n && Number(n.toPrecision(15)) === n;
-    if (!fits) throw new Error(tStr('caelbit.entry.err_bad_mult', null, 'The multiplier must be a number above 0 with at most 15 digits.'));
+    if (!fits) {
+      const msg = tStr('caelbit.entry.err_bad_mult', null, 'The multiplier has to be a number above 0, with at most 15 digits.')
+        + (n == null && text.includes(',') ? ' ' + noCommasHint() : '');
+      throw new Error(msg);
+    }
     return n === 1 ? null : n;
   };
   /** What the hints say about a value besides the value itself: the number behind a name, and
@@ -1213,7 +1224,7 @@
       const cb = h('input', { type: 'checkbox', checked: frozen });
       const way = freezeWays().find(w => w[0] === freezeWay(entry));
       const wayMark = h('span', { class: 'frz-way', text: way[3], title: way[3] ? `${way[1]}. ${way[2]}` : null });
-      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', dir: 'auto', title: tStr('caelbit.table.copies_chip_title', null, 'Show or hide the linked copies'), text: '+' + tCount('caelbit.count.copies', copies.length) }) : null;
+      const chip = copies.length ? h('button', { class: 'copies-chip', type: 'button', dir: 'auto', title: tStr('caelbit.table.copies_chip_title', null, 'Show or hide the linked copies') }, h('span', { dir: 'ltr', text: '+' }), tCount('caelbit.count.copies', copies.length)) : null;
       const tr = indent(h('tr', { 'data-id': id, 'data-depth': depth, class: [frozen ? 'frozen' : '', S.entrySel.has(id) ? 'sel' : '', depth ? 'in-group' : ''].join(' ') },
         inOrder({
           freeze: h('td', { class: 'c-frz' }, cb, wayMark),
@@ -1824,7 +1835,7 @@
         if (diff.textContent !== dtext) diff.textContent = dtext;
         if (td !== note.cell) {
           const behind = S.attached && !gone ? behindValue(v, named) : '';
-          td.title = gone ? `${tStr('caelbit.table.cant_read_now', null, 'cannot be read right now')}\n${v.error}`
+          td.title = gone ? `${tStr('caelbit.table.gone_title', null, "The game may not have this right now. It can't be changed or frozen until it can be read again.")}\n${v.error}`
             : differ ? tStr('caelbit.table.copies_differ_click', { differ: fmtInt(differ), total: fmtInt(copies.length) }, `${differ} of ${copies.length} copies hold a different value right now. Click to change all of them.`)
               : behind ? `${behind.replace(/\.$/, '')}. ${tStr('caelbit.table.click_to_change', null, 'Click to change')}` : tStr('caelbit.table.click_to_change', null, 'Click to change');
         }
@@ -1920,7 +1931,7 @@
     const others = ids.filter(x => x !== id).map(x => $(`#entry-table tr[data-id="${x}"] td.val`)).filter(Boolean);
     others.forEach(c => { c.classList.add('multi-target'); });
     const inlineStatusMsg = ids.length > 1
-      ? tStr('caelbit.entry.set_value_inline_status', { count: fmtInt(ids.length) }, `Type the value, then press Enter or click away to change all ${fmtInt(ids.length)} selected entries (Esc to cancel).`)
+      ? tStr('caelbit.entry.set_value_inline_status', { count: fmtInt(ids.length) }, `Type the value, then press Enter or click somewhere else to change all ${fmtInt(ids.length)} selected entries (Esc to cancel).`)
       : '';
     const inp = h('input', { type: 'text', dir: 'ltr', value: current, spellcheck: 'false', title: inlineStatusMsg });
     const saved = [...td.childNodes];
@@ -2178,7 +2189,7 @@
     m = openModal({
       title: tStr('caelbit.entry.set_value_title', null, 'Set value'),
       body: [h('p', { text: label }), inp, offered,
-        left ? h('p', { class: 'help', text: leftAlone(left) }) : null,
+        left ? h('p', { class: 'help', text: leftAlone(left, true) }) : null,
         types.length > 1 ? h('p', { class: 'help', text: tStr('caelbit.entry.set_value_multi_types', { types: types.join(', ') }, `These entries have different types (${types.join(', ')}); each one receives the value in its own type.`) }) : null],
       buttons: [
         { label: tStr('common.dialog.cancel', null, 'Cancel') },
@@ -2350,7 +2361,7 @@
     const name = h('input', { type: 'text', value: src.name || '' });
     const vtype = h('select', {});
     fillVtypeSelect(vtype, src.type || 'u32');
-    const length = h('input', { type: 'number', min: 1, max: 4096, value: src.length || 16 });
+    const length = h('input', { type: 'number', dir: 'ltr', min: 1, max: 4096, value: src.length || 16 });
     const lengthField = h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.field_length', null, 'Length (bytes)') }), length);
 
     let mode = src.pattern ? 'pattern' : 'address';
@@ -2366,8 +2377,8 @@
     const pBytes = h('input', { type: 'text', dir: 'ltr', value: p.bytes || '', placeholder: tStr('caelbit.entry.pat_bytes_placeholder', null, 'e.g. 48 8B 05 ?? ?? ?? ?? 48 85 C0'), spellcheck: 'false', class: 'mono' });
     const pModule = h('input', { type: 'text', dir: 'ltr', value: p.module || '', placeholder: tStr('caelbit.entry.pat_module_placeholder', null, 'e.g. Game.exe (recommended)'), spellcheck: 'false' });
     const ripOn = h('input', { type: 'checkbox', checked: p.rip_disp != null });
-    const ripDisp = h('input', { type: 'number', min: 0, value: p.rip_disp ?? 3 });
-    const ripEnd = h('input', { type: 'number', min: 0, value: p.rip_end ?? '', placeholder: tStr('caelbit.entry.pat_auto', null, 'auto') });
+    const ripDisp = h('input', { type: 'number', dir: 'ltr', min: 0, value: p.rip_disp ?? 3 });
+    const ripEnd = h('input', { type: 'number', dir: 'ltr', min: 0, value: p.rip_end ?? '', placeholder: tStr('caelbit.entry.pat_auto', null, 'auto') });
     const pAdd = h('input', { type: 'text', dir: 'ltr', value: p.add ? stripHex(p.add) : '', placeholder: '0', class: 'mono' });
     const ripFields = h('div', { class: 'ed-grid' },
       h('label', { class: 'field' }, h('span', { text: tStr('caelbit.entry.pat_rip_disp', null, 'Displacement at byte') }), ripDisp),
@@ -2503,7 +2514,7 @@
       vnNote.textContent = !name
         ? tStr('caelbit.entry.names_list_note_none', null, 'Give the list a name to share it with other entries. Without one, these names belong to this entry alone.')
         : others
-          ? tStr('caelbit.entry.names_list_note_shared', { count: fmtInt(others), name }, `Used by ${others} other entries as list ${name}. Changes here update all of them.`)
+          ? tStr('caelbit.entry.names_list_note_shared', { count: others, name }, `${others} ${others === 1 ? 'other entry uses' : 'other entries use'} the list ${name}. A change to it here changes it there too.`)
           : tStr('caelbit.entry.names_list_note_new', { name }, `Other entries can use this list by the name ${name}.`);
     };
     vnList.addEventListener('input', () => {
@@ -2528,7 +2539,11 @@
         const number = r.number.value.trim(), name = r.name.value.trim();
         if (!number && !name) continue;
         if (!number || !name) throw new Error(tStr('caelbit.entry.err_name_row_both', null, 'A row needs both a number and its name.'));
-        if (numberOf(number) == null) throw new Error(tStr('caelbit.entry.err_name_not_num', { number }, `"${number}" is not a number.`));
+        if (numberOf(number) == null) {
+          const msg = tStr('caelbit.entry.err_name_not_num', { number }, `"${number}" isn't a number.`)
+            + (number.includes(',') ? ' ' + noCommasHint() : '');
+          throw new Error(msg);
+        }
         if (Object.keys(out).some(k => numberOf(k) === numberOf(number))) throw new Error(tStr('caelbit.entry.err_name_dup', { number }, `The number ${number} is listed twice.`));
         out[number] = name;
       }
@@ -2576,7 +2591,7 @@
     function collect() {
       const vt = vtype.value;
       const e = {
-        name: name.value.trim() || 'New entry',
+        name: name.value.trim() || defaultNewName,
         type: vt,
         length: isNumeric(vt) ? null : Math.max(1, Math.min(4096, parseInt(length.value, 10) || 16)),
         address: null,
@@ -2762,7 +2777,7 @@
     const safeName = neutralizeBidi(t.name);
     const entriesLabel = tCount('caelbit.count.entries', t.entries.length);
     const msg = t.version
-      ? tStr('caelbit.dialog.opened_version_toast', { name: safeName, version: fmtInt(t.version), entries: entriesLabel }, `Opened "${safeName}", version ${t.version} (${entriesLabel})`)
+      ? tStr('caelbit.dialog.opened_version_toast', { name: safeName, version: String(t.version), entries: entriesLabel }, `Opened "${safeName}", version ${t.version} (${entriesLabel})`)
       : tStr('caelbit.dialog.opened_toast', { name: safeName, entries: entriesLabel }, `Opened "${safeName}" (${entriesLabel})`);
     toast(msg, 'ok');
     announce(msg);
@@ -3412,7 +3427,7 @@
       m.lastErr = '';
     } catch (e) {
       const t = errText(e);
-      if (t !== m.lastErr) { m.lastErr = t; $('#status-text').textContent = t; $('#status-text').className = 'warn'; }
+      if (t !== m.lastErr) { m.lastErr = t; const st = $('#status-text'); st.textContent = t; st.className = 'warn'; st.dataset.custom = '1'; }
     } finally {
       m.busy = false;
     }
@@ -4462,7 +4477,10 @@
             } catch (e) {
               if (seq !== i18nSeq) return;
               const sel = modalRef.box ? $('#pref-language-select', modalRef.box) : null;
-              if (sel) sel.value = window.CaelI18n?.getPayload?.()?.config_language || 'system';
+              if (sel) {
+                const cfgLang = window.CaelI18n?.getPayload?.()?.config_language || 'system';
+                sel.value = [...sel.options].some(o => o.value === cfgLang) ? cfgLang : 'system';
+              }
               const statusEl = modalRef.box ? $('#pref-language-status', modalRef.box) : null;
               if (statusEl) statusEl.textContent = '';
               fail(e);
@@ -4563,7 +4581,8 @@
 
       if (restoreFocusId) {
         requestAnimationFrame(() => {
-          const target = modalRef.box ? modalRef.box.querySelector(`#${CSS.escape(restoreFocusId)}`) : null;
+          if (!modalRef.box || !modalRef.box.isConnected) return;
+          const target = modalRef.box.querySelector(`#${CSS.escape(restoreFocusId)}`);
           if (target && typeof target.focus === 'function') target.focus({ preventScroll: true });
         });
       }
@@ -5752,7 +5771,7 @@
       const safeName = neutralizeBidi(S.table.name);
       const entriesLabel = tCount('caelbit.count.entries', S.table.entries.length);
       const msg = S.table.version
-        ? tStr('caelbit.dialog.claude_opened_version_toast', { name: safeName, version: fmtInt(S.table.version), entries: entriesLabel }, `Claude opened "${safeName}", version ${S.table.version} (${entriesLabel})`)
+        ? tStr('caelbit.dialog.claude_opened_version_toast', { name: safeName, version: String(S.table.version), entries: entriesLabel }, `Claude opened "${safeName}", version ${S.table.version} (${entriesLabel})`)
         : tStr('caelbit.dialog.claude_opened_toast', { name: safeName, entries: entriesLabel }, `Claude opened "${safeName}" (${entriesLabel})`);
       toast(msg, 'info', 7000);
     } else {
@@ -6165,8 +6184,8 @@
         ? tStr('caelbit.entry.multiplier_label_many', { count: fmtInt(items.length) }, `How many times larger the game keeps these ${items.length} values than it shows them:`)
         : tStr('caelbit.entry.multiplier_label_one', { name: neutralizeBidi(items[0].entry.name) }, `How many times larger the game keeps "${items[0].entry.name}" than it shows it:`),
       value: now,
-      placeholder: same ? tStr('caelbit.entry.mult_placeholder', null, 'none') : '',
-      help: tStr('caelbit.entry.multiplier_help', null, "For a game that keeps 500 as 50000000: with 100000, the table shows and takes 500. The step, hotkeys, and value names use the game's numbers too.")
+      placeholder: same ? tStr('caelbit.entry.mult_placeholder', null, 'none') : tStr('caelbit.entry.mult_different', null, 'they have different ones'),
+      help: tStr('caelbit.entry.multiplier_help', null, "For a game that keeps 500 as 50000000: with 100000, the table shows and takes 500. The step, the hotkeys and the names for values are the game's numbers then too. Ones you typed before aren't converted.")
         + ' ' + (same
           ? tStr('caelbit.entry.multiplier_help_empty', null, 'Leave the box empty for no multiplier.')
           : tStr('caelbit.entry.multiplier_help_one', null, 'Type 1 for no multiplier.')),
@@ -6225,8 +6244,8 @@
       { label: tStr('caelbit.ctx.edit', null, 'Edit…'), shortcut: 'F2', disabled: !one, hint: '', action: () => openEntryEditor(one) },
       { label: n > 1 ? tStr('caelbit.ctx.duplicate_many', { count: fmtInt(n) }, `Duplicate ${n} entries`) : tStr('caelbit.ctx.duplicate', null, 'Duplicate'), action: () => duplicateEntries(ids) },
       { label: tStr('caelbit.ctx.value_type', null, 'Value type'), items: vtypes().map(([k, l]) => ({ label: l, checked: types.size === 1 && types.has(k), action: () => patchEntries(ids, { value_type: k }) })) },
-      { label: tStr('caelbit.ctx.show_hex', null, 'Show as hex'), checked: allHex, disabled: !allInts || anyMultiplied, hint: anyMultiplied ? tStr('caelbit.entry.show_hex_no_mult', null, 'An entry with a multiplier cannot be shown as hex') : '', title: tStr('caelbit.entry.show_hex_title', null, 'Values you type for this entry are also read as hex'), action: () => patchEntries(ids, { hex: !allHex }) },
-      { label: tStr('caelbit.ctx.multiplier', null, 'Multiplier…'), checked: !multipliers.has(null), disabled: !allNumbers, hint: '', action: () => changeMultiplier(items) },
+      { label: tStr('caelbit.ctx.show_hex', null, 'Show as hex'), checked: allHex, disabled: !allInts || anyMultiplied, hint: anyMultiplied ? tStr('caelbit.entry.show_hex_no_mult', null, "An entry with a multiplier can't be shown as hex") : tStr('caelbit.entry.show_hex_only_int', null, 'Only whole numbers can be shown in hex'), title: tStr('caelbit.entry.show_hex_title', null, 'Values you type for this entry are also read as hex'), action: () => patchEntries(ids, { hex: !allHex }) },
+      { label: tStr('caelbit.ctx.multiplier', null, 'Multiplier…'), checked: !multipliers.has(null), disabled: !allNumbers, hint: tStr('caelbit.entry.mult_only_numbers', null, 'Only numbers can have a multiplier'), title: tStr('caelbit.entry.mult_ctx_title', null, 'For a game that keeps its numbers a fixed number of times larger than it shows them'), action: () => changeMultiplier(items) },
       { label: tStr('caelbit.ctx.group', null, 'Group'), items: [
         ...groups.map(g => ({ label: g, checked: cur.size === 1 && cur.has(g), action: () => patchEntries(ids, { group: g }) })),
         groups.length ? '-' : null,
@@ -6243,7 +6262,7 @@
         { label: tStr('caelbit.ctx.remove_group', null, 'Remove from group'), disabled: !items.some(e => e.entry.group), hint: '', action: () => patchEntries(ids, { group: '' }) },
       ] },
       '-',
-      n >= 2 ? { label: tStr('caelbit.ctx.link_copies', null, 'Link as copies'), disabled: !sameType || multipliers.size > 1, hint: '', action: linkOrUnlink } : null,
+      n >= 2 ? { label: tStr('caelbit.ctx.link_copies', null, 'Link as copies'), disabled: !sameType || multipliers.size > 1, hint: sameType ? tStr('caelbit.entry.link_same_mult', null, 'Only entries with the same multiplier can be linked') : tStr('caelbit.entry.link_same_type', null, 'Only entries of the same value type can be linked'), title: tStr('caelbit.entry.link_title', null, 'One entry that writes to all of them at once'), action: linkOrUnlink } : null,
       copies.length ? { label: S.expanded.has(one.id) ? tStr('caelbit.ctx.hide_copies', null, 'Hide copies') : tStr('caelbit.ctx.show_copies', null, 'Show copies'), action: () => toggleExpanded(one.id) } : null,
       copies.length ? { label: tStr('caelbit.ctx.unlink_copies', null, 'Unlink copies'), action: linkOrUnlink } : null,
       '-',
@@ -6332,7 +6351,7 @@
       { label: tStr('caelbit.ctx.collapse_all', null, 'Collapse all groups'), disabled: !groups, hint: '', action: () => setAllGroups(true) },
       { label: tStr('caelbit.ctx.expand_all', null, 'Expand all groups'), disabled: !groups, hint: '', action: () => setAllGroups(false) },
       '-',
-      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !(S.table && S.table.readme), hint: '', action: () => openReadme(null) },
+      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !(S.table && S.table.readme), hint: tStr('caelbit.table.no_readme', null, 'This table has no readme'), action: () => openReadme(null) },
     ];
   }
 
@@ -6389,7 +6408,7 @@
     return [
       { label: x.enabled ? tStr('caelbit.ext.turn_off', null, 'Turn off') : tStr('caelbit.ext.turn_on', null, 'Turn on'), action: () => extEnable(x, !x.enabled) },
       { label: tStr('caelbit.ext.reload', null, 'Reload'), disabled: !x.enabled, hint: '', action: () => extReload(x) },
-      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !x.readme, hint: '', action: () => openReadme(x.index) },
+      { label: tStr('caelbit.ctx.readme', null, 'Readme'), disabled: !x.readme, hint: tStr('caelbit.ext.no_readme', null, 'This extension has no readme'), action: () => openReadme(x.index) },
       { label: tStr('caelbit.ctx.copy_file_path', null, 'Copy file path'), action: () => copyText(x.path, tStr('caelbit.ctx.copy_file_path', null, 'Copy file path')) },
       '-',
       { label: tStr('caelbit.ctx.remove_from_table', null, 'Remove from table'), danger: true, action: () => removeExt(x) },

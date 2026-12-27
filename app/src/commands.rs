@@ -49,6 +49,10 @@ fn pick_file(app: &AppHandle, title: &str, filter: &str, exts: &[&str]) -> R<Opt
 
 // ---------------------------------------------------------------- localization
 
+fn safe_fs_err(action: &str, err: &std::io::Error) -> String {
+    format!("{action} ({:?})", err.kind())
+}
+
 pub(crate) fn ensure_safe_dir_with_base(base: Option<&Path>, dir: &Path) -> R<()> {
     let raw = dir.to_string_lossy();
     if is_unc_or_device_path_str(&raw) || has_ntfs_ads_colon(dir) || symlink_targets_unc(dir) {
@@ -67,7 +71,8 @@ pub(crate) fn ensure_safe_dir_with_base(base: Option<&Path>, dir: &Path) -> R<()
             Ok(())
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            std::fs::create_dir_all(dir).map_err(|err| err.to_string())?;
+            std::fs::create_dir_all(dir)
+                .map_err(|err| safe_fs_err("Could not create locales folder", &err))?;
             if symlink_targets_unc(dir) {
                 return Err("Invalid directory path".to_string());
             }
@@ -76,13 +81,14 @@ pub(crate) fn ensure_safe_dir_with_base(base: Option<&Path>, dir: &Path) -> R<()
                     return Err("Invalid directory path".to_string());
                 }
             }
-            let meta = std::fs::symlink_metadata(dir).map_err(|err| err.to_string())?;
+            let meta = std::fs::symlink_metadata(dir)
+                .map_err(|err| safe_fs_err("Could not inspect locales folder", &err))?;
             if is_symlink_or_reparse_path(dir, &meta) || !meta.file_type().is_dir() {
                 return Err("Invalid directory path".to_string());
             }
             Ok(())
         }
-        Err(e) => Err(e.to_string()),
+        Err(e) => Err(safe_fs_err("Could not inspect locales folder", &e)),
     }
 }
 
@@ -147,7 +153,10 @@ pub async fn i18n_reload(state: St<'_>) -> R<I18nBootPayload> {
 pub async fn i18n_open_folder() -> R<()> {
     tauri::async_runtime::spawn_blocking(|| {
         let dir = crate::i18n::CAELBIT_META.locales_dir();
-        ensure_safe_dir(&dir).and_then(|()| cael_core::windows_assoc::open_folder(&dir))
+        ensure_safe_dir(&dir).and_then(|()| {
+            cael_core::windows_assoc::open_folder(&dir)
+                .map_err(|_| "Could not open locales folder".to_string())
+        })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -184,10 +193,14 @@ pub async fn i18n_export_template(
     let Some(fp) = dialog.blocking_save_file() else {
         return Ok(None);
     };
-    let target = fp.into_path().map_err(|e| e.to_string())?;
+    let target = fp
+        .into_path()
+        .map_err(|_| "Invalid export path".to_string())?;
     let basename = export_basename(&target);
+    let err_name = basename.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        write_exported_locale_atomic(&target, &json).map_err(|e| e.to_string())
+        write_exported_locale_atomic(&target, &json)
+            .map_err(|_| format!("Could not write {err_name}"))
     })
     .await
     .map_err(|e| e.to_string())??;
@@ -810,7 +823,36 @@ mod tests {
         std::fs::create_dir_all(&app_dir).expect("create app dir");
         let file_path = app_dir.join("locales");
         std::fs::write(&file_path, b"not a directory").expect("write file");
-        assert!(ensure_safe_dir_with_base(Some(tmp.path()), &file_path).is_err());
+        let err = ensure_safe_dir_with_base(Some(tmp.path()), &file_path)
+            .expect_err("expected error for regular file");
+        let parent_str = tmp.path().to_string_lossy();
+        assert!(
+            !err.contains(parent_str.as_ref()),
+            "error must not leak parent path: {err}"
+        );
+        assert!(
+            !err.contains("caelbit-cmd-test-"),
+            "error must not leak temp dir name: {err}"
+        );
+    }
+
+    #[test]
+    fn ensure_safe_dir_error_does_not_leak_parent_path() {
+        let tmp = TempDir::new("noleak");
+        let blocker = tmp.path().join("Cael");
+        std::fs::write(&blocker, b"blocker file").expect("write blocker");
+        let target = blocker.join("CaelBit").join("locales");
+        let err = ensure_safe_dir_with_base(Some(tmp.path()), &target)
+            .expect_err("expected create_dir_all/metadata failure under file parent");
+        let parent_str = tmp.path().to_string_lossy();
+        assert!(
+            !err.contains(parent_str.as_ref()),
+            "error must not leak parent path: {err}"
+        );
+        assert!(
+            !err.contains("caelbit-cmd-test-"),
+            "error must not leak temp dir name: {err}"
+        );
     }
 
     #[test]

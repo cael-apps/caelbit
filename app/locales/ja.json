@@ -300,7 +300,9 @@
     "caelbit.table.click_to_change": "クリックして変更",
     "caelbit.table.cant_read_now": "現在読み取れません",
     "caelbit.table.none_read": "現在読み取れる項目がありません",
-    "caelbit.table.left_alone": "{entries} は現在読み取れないためスキップされました。",
+    "caelbit.table.left_alone": {
+      "other": "{count} 件の項目は現在読み取れないためそのまま残しました。"
+    },
     "caelbit.table.copy_label": "コピー {index}",
     "caelbit.table.copy_same": "メイン値と同じ",
     "caelbit.table.copy_diff": "メイン値と異なる",
@@ -372,7 +374,9 @@
     "caelbit.entry.names_add": "+ 名前を追加",
     "caelbit.entry.names_list_label": "このリストの名前",
     "caelbit.entry.names_list_note_none": "他の項目と共有するにはリスト名を付けてください。未指定の場合はこの項目専用になります。",
-    "caelbit.entry.names_list_note_shared": "他の {count} 項目でリスト「{name}」として使用されています。変更はすべてに反映されます。",
+    "caelbit.entry.names_list_note_shared": {
+      "other": "他の {count} 項目でリスト「{name}」として使用されています。ここで変更するとすべてに反映されます。"
+    },
     "caelbit.entry.names_list_note_new": "他の項目から「{name}」という名前でこのリストを参照できます。",
     "caelbit.entry.names_empty_hint": "一致する名前がリストにありません。数値はそのまま入力できます。",
     "caelbit.entry.field_multiplier": "倍率（任意）",
@@ -442,7 +446,7 @@
     "caelbit.entry.multiplier_title": "倍率",
     "caelbit.entry.multiplier_label_one": "ゲーム内部で「{name}」が表示値の何倍で保持されるか:",
     "caelbit.entry.multiplier_label_many": "ゲーム内部でこれら {count} 個の値が表示値の何倍で保持されるか:",
-    "caelbit.entry.multiplier_help": "500 が 50000000 として保持される場合、100000 を指定するとテーブルは 500 で入出力します。ステップ・ホットキー・値の名前にも適用されます。",
+    "caelbit.entry.multiplier_help": "500 が 50000000 として保持される場合、100000 を指定するとテーブルは 500 で入出力します。ステップ・ホットキー・値の名前にも適用されます。既存の入力は自動変換されません。",
     "caelbit.entry.multiplier_help_empty": "倍率を使わない場合は空欄にしてください。",
     "caelbit.entry.multiplier_help_one": "倍率を使わない場合は 1 を入力してください。",
     "caelbit.entry.new_group_title": "新規グループ",
@@ -845,17 +849,20 @@
     "caelbit.dialog.undo_btn": "元に戻す",
     "caelbit.dialog.undone_toast": "元に戻しました。",
     "caelbit.dialog.theme_custom_suffix": "{name} (カスタム)",
-    "caelbit.file_dialog.open_table_title": "CaelBit テーブルを開く",
-    "caelbit.file_dialog.open_table_filter": "CaelBit テーブル",
-    "caelbit.file_dialog.save_table_title": "テーブルを保存",
-    "caelbit.file_dialog.save_table_filter": "CaelBit テーブル",
-    "caelbit.file_dialog.save_one_file_filter": "拡張機能を含む単一ファイルテーブル",
-    "caelbit.file_dialog.import_ct_title": "Cheat Engine テーブルをインポート",
-    "caelbit.file_dialog.import_ct_filter": "Cheat Engine テーブル",
-    "caelbit.file_dialog.save_ptr_title": "ポインタースキャン結果を保存",
-    "caelbit.file_dialog.save_ptr_filter": "CaelBit ポインター結果",
-    "caelbit.file_dialog.open_ptr_title": "保存済みポインタースキャン結果を開く",
-    "caelbit.file_dialog.add_ext_title": "拡張スクリプトを追加",
-    "caelbit.file_dialog.add_ext_filter": "Rhai スクリプト"
+    "caelbit.dialog.details_label": "詳細",
+    "caelbit.table.gone_title": "現在ゲーム側にこの値が無い可能性があります。再び読み取れるようになるまで変更や固定はできません。",
+    "caelbit.table.left_alone_present": {
+      "other": "{count} 件の項目は現在読み取れないためそのまま残されます。"
+    },
+    "caelbit.table.no_readme": "このテーブルには Readme がありません",
+    "caelbit.entry.no_commas_hint": "桁区切りのカンマなしで入力してください。小数点は 1.5 や 1,5 のようにピリオドまたはカンマを使えます。",
+    "caelbit.entry.mult_different": "それぞれ異なる値です",
+    "caelbit.entry.mult_only_numbers": "倍率を指定できるのは数値のみです",
+    "caelbit.entry.mult_ctx_title": "表示値の一定倍の数値として内部保持するゲーム向けの設定",
+    "caelbit.entry.show_hex_only_int": "16 進表示できるのは整数のみです",
+    "caelbit.entry.link_same_mult": "同じ倍率の項目のみリンクできます",
+    "caelbit.entry.link_same_type": "同じ値型の項目のみリンクできます",
+    "caelbit.entry.link_title": "すべての項目にまとめて書き込む 1 つのエントリにします",
+    "caelbit.ext.no_readme": "この拡張機能には Readme がありません"
   }
 }

@@ -342,7 +342,12 @@
     "caelbit.table.click_to_change": "Клацніть, щоб змінити",
     "caelbit.table.cant_read_now": "зараз неможливо прочитати",
     "caelbit.table.none_read": "Жоден із цих записів зараз неможливо прочитати",
-    "caelbit.table.left_alone": "Пропущено {entries}, оскільки їх зараз неможливо прочитати.",
+    "caelbit.table.left_alone": {
+      "one": "{count} запис зараз неможливо прочитати, тому його залишено без змін.",
+      "few": "{count} записи зараз неможливо прочитати, тому їх залишено без змін.",
+      "many": "{count} записів зараз неможливо прочитати, тому їх залишено без змін.",
+      "other": "{count} запису зараз неможливо прочитати, тому його залишено без змін."
+    },
     "caelbit.table.copy_label": "копія {index}",
     "caelbit.table.copy_same": "Збігається з основним значенням",
     "caelbit.table.copy_diff": "Відрізняється від основного значення",
@@ -414,7 +419,12 @@
     "caelbit.entry.names_add": "+ Додати назву",
     "caelbit.entry.names_list_label": "Назва цього списку",
     "caelbit.entry.names_list_note_none": "Дайте списку назву, щоб використовувати його в інших записах. Без назви він належить лише цьому запису.",
-    "caelbit.entry.names_list_note_shared": "Використовується ще {count} записами як список «{name}». Зміни тут оновлять усі.",
+    "caelbit.entry.names_list_note_shared": {
+      "one": "{count} інший запис використовує список «{name}». Зміна тут оновить його й там.",
+      "few": "{count} інші записи використовують список «{name}». Зміна тут оновить усі.",
+      "many": "{count} інших записів використовують список «{name}». Зміна тут оновить усі.",
+      "other": "{count} іншого запису використовує список «{name}». Зміна тут оновить усі."
+    },
     "caelbit.entry.names_list_note_new": "Інші записи зможуть використовувати цей список під назвою «{name}».",
     "caelbit.entry.names_empty_hint": "Жодна назва у списку не підходить. Можна й надалі ввести число.",
     "caelbit.entry.field_multiplier": "Множник (необов’язково)",
@@ -484,7 +494,7 @@
     "caelbit.entry.multiplier_title": "Множник",
     "caelbit.entry.multiplier_label_one": "У скільки разів гра зберігає «{name}» більшим, ніж показує:",
     "caelbit.entry.multiplier_label_many": "У скільки разів гра зберігає ці значення ({count}) більшими, ніж показує:",
-    "caelbit.entry.multiplier_help": "Якщо гра зберігає 500 як 50000000: із множником 100000 таблиця показує і приймає 500. Крок, гарячі клавіші та назви значень також використовують ігрові числа.",
+    "caelbit.entry.multiplier_help": "Якщо гра зберігає 500 як 50000000: із множником 100000 таблиця показує і приймає 500. Крок, гарячі клавіші та назви значень також використовують ігрові числа. Раніше введені значення не перетворюються.",
     "caelbit.entry.multiplier_help_empty": "Залиште поле порожнім, щоб вимкнути множник.",
     "caelbit.entry.multiplier_help_one": "Введіть 1, щоб вимкнути множник.",
     "caelbit.entry.new_group_title": "Нова група",
@@ -887,17 +897,23 @@
     "caelbit.dialog.undo_btn": "Скасувати",
     "caelbit.dialog.undone_toast": "Скасовано.",
     "caelbit.dialog.theme_custom_suffix": "{name} (власна)",
-    "caelbit.file_dialog.open_table_title": "Відкрити таблицю CaelBit",
-    "caelbit.file_dialog.open_table_filter": "Таблиці CaelBit",
-    "caelbit.file_dialog.save_table_title": "Зберегти таблицю",
-    "caelbit.file_dialog.save_table_filter": "Таблиця CaelBit",
-    "caelbit.file_dialog.save_one_file_filter": "Таблиця з розширеннями в одному файлі",
-    "caelbit.file_dialog.import_ct_title": "Імпортувати таблицю Cheat Engine",
-    "caelbit.file_dialog.import_ct_filter": "Таблиця Cheat Engine",
-    "caelbit.file_dialog.save_ptr_title": "Зберегти результати пошуку вказівників",
-    "caelbit.file_dialog.save_ptr_filter": "Результати вказівників CaelBit",
-    "caelbit.file_dialog.open_ptr_title": "Відкрити збережені результати пошуку вказівників",
-    "caelbit.file_dialog.add_ext_title": "Додати скрипт розширення",
-    "caelbit.file_dialog.add_ext_filter": "Скрипт Rhai"
+    "caelbit.dialog.details_label": "подробиці",
+    "caelbit.table.gone_title": "Гра може зараз не мати цього значення. Його не можна змінити або заморозити, доки воно знову не стане доступним для читання.",
+    "caelbit.table.left_alone_present": {
+      "one": "{count} запис зараз неможливо прочитати, і він залишається без змін.",
+      "few": "{count} записи зараз неможливо прочитати, і вони залишаються без змін.",
+      "many": "{count} записів зараз неможливо прочитати, і вони залишаються без змін.",
+      "other": "{count} запису зараз неможливо прочитати, і він залишається без змін."
+    },
+    "caelbit.table.no_readme": "У цієї таблиці немає довідки",
+    "caelbit.entry.no_commas_hint": "Вводьте без ком між тисячами. Для дробової частини можна використовувати крапку або кому, як у 1.5 чи 1,5.",
+    "caelbit.entry.mult_different": "вони мають різні значення",
+    "caelbit.entry.mult_only_numbers": "Множник можуть мати лише числа",
+    "caelbit.entry.mult_ctx_title": "Для гри, що зберігає числа у фіксовану кількість разів більшими, ніж показує",
+    "caelbit.entry.show_hex_only_int": "У hex можна показувати лише цілі числа",
+    "caelbit.entry.link_same_mult": "Пов’язувати можна лише записи з однаковим множником",
+    "caelbit.entry.link_same_type": "Пов’язувати можна лише записи однакового типу",
+    "caelbit.entry.link_title": "Один запис, що записує значення в усі одразу",
+    "caelbit.ext.no_readme": "У цього розширення немає довідки"
   }
 }
