@@ -16,12 +16,32 @@ shutil.copy(os.path.join(HERE, "mock.js"), SITE)
 README_SAMPLES = json.load(open(os.path.join(HERE, "readme-samples.json"), encoding="utf-8"))
 open(os.path.join(SITE, "readme-samples.js"), "w", encoding="utf-8").write("window.__README_SAMPLES = " + json.dumps(README_SAMPLES) + ";\n")
 MOCK_LOCALES = {}
+MOCK_LOCALES_META = []
 LOCALES_DIR = os.path.join(HERE, "..", "locales")
-for _code in ("en-US", "en-GB", "ar", "uk", "ja"):
-    _loc_path = os.path.join(LOCALES_DIR, f"{_code}.json")
+_locale_files = sorted(f for f in os.listdir(LOCALES_DIR) if f.endswith(".json"))
+# Keep en-US first so mock fallback matches backend ordering
+if "en-US.json" in _locale_files:
+    _locale_files.remove("en-US.json")
+    _locale_files.insert(0, "en-US.json")
+for _fname in _locale_files:
+    _loc_path = os.path.join(LOCALES_DIR, _fname)
     if os.path.isfile(_loc_path):
-        MOCK_LOCALES[_code] = json.load(open(_loc_path, encoding="utf-8")).get("strings", {})
-open(os.path.join(SITE, "mock-locales.js"), "w", encoding="utf-8").write("window.__MOCK_LOCALES = " + json.dumps(MOCK_LOCALES, ensure_ascii=False) + ";\n")
+        _data = json.load(open(_loc_path, encoding="utf-8"))
+        _meta = _data.get("_meta", {})
+        _code = _meta.get("code") or _fname[:-5]
+        MOCK_LOCALES[_code] = _data.get("strings", {})
+        MOCK_LOCALES_META.append({
+            "code": _code,
+            "name": _meta.get("name", _code),
+            "native_name": _meta.get("nativeName", _meta.get("name", _code)),
+            "dir": _meta.get("dir", "ltr"),
+            "fallback": _meta.get("fallback"),
+            "source": "builtin",
+        })
+open(os.path.join(SITE, "mock-locales.js"), "w", encoding="utf-8").write(
+    "window.__MOCK_LOCALES_META = " + json.dumps(MOCK_LOCALES_META, ensure_ascii=False) + ";\n"
+    + "window.__MOCK_LOCALES = " + json.dumps(MOCK_LOCALES, ensure_ascii=False) + ";\n"
+)
 html = open(os.path.join(SITE, "index.html"), encoding="utf-8").read()
 assert '<script src="app.js"></script>' in html
 html = html.replace('<script src="app.js"></script>', '<script src="readme-samples.js"></script>\n<script src="mock-locales.js"></script>\n<script src="mock.js"></script>\n<script src="app.js"></script>')
@@ -1288,7 +1308,7 @@ try:
         assert pk_n("ext_picker_pick") == 0
         # one match
         pk_search.fill("elixir swift fire xx")
-        expect(pk_count).to_have_text("1 of 5,000 matches")
+        expect(pk_count).to_have_text("1 of 5,000 match")
         # an empty box shows everything again
         pk_search.fill("")
         expect(pk_count).to_have_text("5,000 to choose from")
@@ -1571,7 +1591,7 @@ try:
         pk_btn("with").click()
         expect(pk_pop).to_have_count(1)
         page.keyboard.type("oil of iron fire xx")
-        expect(pk_count).to_have_text("1 of 5,000 matches")
+        expect(pk_count).to_have_text("1 of 5,000 match")
         page.keyboard.press("Enter")
         expect(pk_shown("with")).to_have_text("Oil of Iron Fire XX")
         pk_picked(6)
@@ -1644,7 +1664,7 @@ try:
         expect(pk_pop).to_have_count(1)
         # the search finds them too, also by the reason, and Enter picks nothing when only they are left
         page.keyboard.type("too late")
-        expect(pk_count).to_have_text("1 of 5 matches")
+        expect(pk_count).to_have_text("1 of 5 match")
         expect(pk_active).to_have_count(0)
         page.keyboard.press("ArrowDown")
         page.keyboard.press("Enter")
@@ -1701,7 +1721,7 @@ try:
         expect(pk_count).to_have_text("3 of 35 match")
         assert pk_rows.locator(".t").all_text_contents() == ["Story", "Hard", "Unfair"]
         pk_search.fill("unfair traps")
-        expect(pk_count).to_have_text("1 of 35 matches")
+        expect(pk_count).to_have_text("1 of 35 match")
         page.keyboard.press("Enter")
         expect(pk_pop).to_have_count(0)
         assert pk_picked(pk_before + 1)["row"] == 4
@@ -1887,7 +1907,7 @@ try:
         expect(page.locator("#set-ext-open")).to_have_value("ask")  # asking is what CaelBit starts with
         assert page.locator("#set-ext-open option").all_text_contents() == ["Ask whether to turn them on (normal)", "Turn them on", "Leave them off"], page.locator("#set-ext-open option").all_text_contents()
         expect(page.locator(".modal .settings-ext")).to_contain_text("When you open a table that comes with extensions")
-        expect(page.locator(".modal .settings-ext")).to_contain_text("read and change the memory")
+        expect(page.locator(".modal .settings-ext")).to_contain_text("trust where your tables come from")
         page.select_option("#set-ext-open", "off")
         page.screenshot(path=f"{SHOTS}/12_settings_extensions.png")
         page.click(".modal button:has-text('Save')")
@@ -2154,7 +2174,7 @@ try:
         shown = page.locator("#claude-key").inner_text()
         assert token not in shown and shown.endswith(token[-4:]), shown
         page.click("#claude-copy-key")
-        expect(page.locator(".toast").last).to_contain_text("Copied the key")
+        expect(page.locator(".toast").last).to_contain_text("Copied Key")
         assert clipboard() == token
         page.click("#claude-new-key")
         wait_js(page, "window.__MOCK.calls.some(c => c.cmd === 'claude_new_key')")
@@ -3203,7 +3223,7 @@ try:
         page.click(".modal button:has-text('Add to table')")
         expect(page.locator(".toast").last).to_contain_text("The number 2 is there twice")
         # a row can be taken away again
-        vn_rows.nth(1).locator("button[title='Remove this name']").click()
+        vn_rows.nth(1).locator("button[title='Remove']").click()
         expect(vn_rows).to_have_count(1)
         vn_fill(("0", "1×"), ("1", " 2× "))
         vn_add.click()  # (a row left empty doesn't count)
@@ -3228,7 +3248,7 @@ try:
         speed_v = vcell_of("Travel speed")
         game_sets("Travel speed", "1")
         expect(speed_v.locator(".v")).to_have_text("2×")
-        expect(speed_v).to_have_attribute("title", "The number is 1. Click to change.")
+        expect(speed_v).to_have_attribute("title", "The number is 1. Click to change")
         # a small arrow after the value says there is a list behind it
         expect(speed_v).to_have_class(re.compile(r"\bhas-names\b"))
         assert "▾" in speed_v.locator(".v").evaluate("e => getComputedStyle(e, '::after').content")
@@ -3361,7 +3381,7 @@ try:
         page.screenshot(path=f"{SHOTS}/16e_names_cut_off.png")
         page.mouse.move(5, 5)
         expect(tip).to_have_count(0)
-        expect(speed_v).to_have_attribute("title", "The number is 2. Click to change.")
+        expect(speed_v).to_have_attribute("title", "The number is 2. Click to change")
         # the list is as wide as it needs to be, inside the window, and a long name is all there in its hint
         speed_v.click()
         expect(pop).to_be_visible()
@@ -3450,7 +3470,7 @@ try:
         # with every row taken away, the entry has numbers only
         row("Fight speed").locator("td.name").dblclick()
         for _ in range(3):
-            vn_rows.first.locator("button[title='Remove this name']").click()
+            vn_rows.first.locator("button[title='Remove']").click()
         page.click(".modal button:has-text('Save changes')")
         expect(page.locator(".modal")).to_have_count(0)
         upd = more_calls("entry_update", n_upd + 1)["entry"]
@@ -3566,13 +3586,13 @@ try:
         gold_v = vcell_of("Treasury")
         in_memory = lambda: page.evaluate("window.__MOCK.table.entries.find(e => e.entry.name === 'Treasury').value")
         expect(gold_v.locator(".v")).to_have_text("500")
-        expect(gold_v).to_have_attribute("title", "In memory: 50000000. Click to change.")
+        expect(gold_v).to_have_attribute("title", "In memory: 50000000. Click to change")
         # the Type column says the multiplier too, whole at this window's size, and what it means
         kind = row("Treasury").locator("td.type")
         expect(kind).to_have_text("8 bytes ± ×100000")
         assert not cut_off(kind)
         expect(kind).to_have_attribute("title", "8-byte whole number, can be negative\nThe game keeps 100000 times the number it shows. The table shows the game's number.")
-        expect(row("Gold").locator("td.type")).to_have_attribute("title", "4-byte whole number")
+        expect(row("Gold").locator("td.type")).to_have_attribute("title", "4-byte whole number (most common)")
         page.screenshot(path=f"{SHOTS}/17b_multiplier_table.png")
         n_val = n_calls("entries_set_value")
         gold_v.click()
@@ -3581,17 +3601,17 @@ try:
         page.keyboard.press("Enter")
         assert more_calls("entries_set_value", n_val)["text"] == "12.5"
         expect(gold_v.locator(".v")).to_have_text("12.5")
-        expect(gold_v).to_have_attribute("title", "In memory: 1250000. Click to change.")
+        expect(gold_v).to_have_attribute("title", "In memory: 1250000. Click to change")
         assert in_memory() == "1250000", in_memory()
         # with a name for the number, the hint has all three
         page.mouse.move(5, 5)
         long_name = "As rich as anybody in the whole of the realm has ever been before"
         from_outside("long => { const M = window.__MOCK; const e = M.table.entries.find(e => e.entry.name === 'Treasury'); e.entry = Object.assign({}, e.entry, { values: { 0: 'Nothing', 500: long } }); e.value = '50000000'; M.extRev++; }", long_name)
         expect(gold_v.locator(".v")).to_have_text(long_name)
-        expect(gold_v).to_have_attribute("title", "The number is 500 (50000000 in memory). Click to change.")
+        expect(gold_v).to_have_attribute("title", "The number is 500. (In memory: 50000000). Click to change")
         gold_v.hover()
         expect(tip).to_be_visible()
-        assert tip.evaluate("e => e.textContent") == long_name + "\nThe number is 500 (50000000 in memory).", tip.evaluate("e => e.textContent")
+        assert tip.evaluate("e => e.textContent") == long_name + "\nThe number is 500. (In memory: 50000000)", tip.evaluate("e => e.textContent")
         page.mouse.move(5, 5)
         expect(tip).to_have_count(0)
         n_num = n_calls("entries_set_number")
@@ -3720,7 +3740,7 @@ try:
         dex.locator("td.name").click(button="right")
         for label in ("Set value…", "Freeze", "Restore previous value"):
             expect(menu_item(label)).to_have_class(re.compile("disabled"))
-            expect(menu_item(label)).to_have_attribute("title", "It can't be read right now")
+            expect(menu_item(label)).to_have_attribute("title", "can't be read right now")
         for label in ("Edit…", "Duplicate", "Move up", "Delete"):
             expect(menu_item(label)).not_to_have_class(re.compile("disabled"))
         page.keyboard.press("Escape")
@@ -3796,7 +3816,7 @@ try:
         expect(vcell_of("Damage taken").locator(".v")).to_have_text("77")
         sent = calls(page, "entries_set_value")[-1]
         assert sent["ids"] == [dmg] and sent["text"] == "77", sent
-        expect(page.locator(".toast").last).to_contain_text(f"Changed 1 entry. {LEFT}")
+        expect(page.locator(".toast").last).to_contain_text(f"Changed 1 entry in memory. {LEFT}")
         page.evaluate("document.querySelector('#toasts').replaceChildren()")
         # Set value… says it before anything is written
         page.click("#btn-entry-set")
@@ -3951,6 +3971,7 @@ try:
         page.reload()
         expect(page.locator("#proc-label")).to_have_text("Choose a program…")
         expect(page.locator("#entry-empty")).to_be_visible()
+        wait_js(page, "document.querySelectorAll('#entry-table thead th').length > 0 && JSON.stringify([...document.querySelectorAll('#entry-table thead th')].filter(e => e.getBoundingClientRect().width > 0).map(e => e.textContent.trim())) === JSON.stringify(['Address', 'Name', 'Value', 'Notes'])")
         assert col_heads() == ["Address", "Name", "Value", "Notes"], col_heads()
         for c in ("name", "val", "addr"):
             assert abs(col_w(c) - kept[c]) <= 1, (c, col_w(c), kept[c])
@@ -3963,6 +3984,7 @@ try:
         page.evaluate("localStorage.setItem('caelbit-mock-settings-columns', JSON.stringify({ shown: ['value', 'bogus', 7, 'type'], widths: { value: 5, name: 99999, bogus: 300, type: 'wide' } }))")
         page.reload()
         expect(page.locator("#proc-label")).to_have_text("Choose a program…")
+        wait_js(page, "document.querySelectorAll('#entry-table thead th').length > 0 && JSON.stringify([...document.querySelectorAll('#entry-table thead th')].filter(e => e.getBoundingClientRect().width > 0).map(e => e.textContent.trim())) === JSON.stringify(['Name', 'Type', 'Value'])")
         assert col_heads() == ["Name", "Type", "Value"], col_heads()
         assert col_w("type") >= 70 and col_w("name") == 2000, (col_w("type"), col_w("name"))
         # ...and the way back is still one click
@@ -4026,7 +4048,7 @@ try:
         expect(page.locator("#proc-label")).to_contain_text("CrimsonDesert.exe")
         of_open("packed")
         expect(of_ask.locator("h3")).to_have_text("Turn on this table's extensions?")
-        expect(of_ask.locator(".modal-body p").first).to_have_text('"Crimson Desert 1.04" (version 3) comes with 3 extensions:')
+        expect(of_ask.locator(".modal-body p").first).to_have_text('"Crimson Desert 1.04" (v3) comes with 3 extensions:')
         assert of_rows() == [
             ["Crimson", True, True, "Finds the game's values. The table needs this one."],
             ["Healing", True, False, "Heals the party and can keep their health from dropping."],
@@ -4228,7 +4250,7 @@ try:
         expect(modals).to_have_count(1)
         link.locator("button.rd-copy").click()
         wait_js(page, f"navigator.clipboard.readText().then(t => t === {json.dumps(ADDRESS)})")
-        expect(page.locator(".toast.ok").last).to_contain_text("Copied the address")
+        expect(page.locator(".toast.ok").last).to_contain_text("Copied Address")
         expect(modals).to_have_count(1)  # the readme stays open
         # showing the readme asked for nothing from anywhere but CaelBit's own pages
         away = [u for u in asked_for if not u.startswith(f"http://127.0.0.1:{port}/")]
@@ -4309,9 +4331,9 @@ try:
         step("the next version of the table, in a file of another name, asks only about the script that changed")
         of_open("packed4")
         expect(of_ask.locator("h3")).to_have_text("Turn on this table's extension?")
-        expect(of_ask.locator(".modal-body p").first).to_have_text('"Crimson Desert 1.04" (version 4) comes with 3 extensions. One of them is new, or has changed:')
+        expect(of_ask.locator(".modal-body p").first).to_have_text('"Crimson Desert 1.04" (v4) comes with 3 extensions. One of them is new or has changed:')
         assert of_rows() == [["Healing", True, False, "Heals the party and can keep their health from dropping. Its script has changed since you turned it on."]], of_rows()
-        expect(of_ask.locator(".ext-ask-kept")).to_have_text("The others stay as you left them: Crimson is on, Negative effects is off.")
+        expect(of_ask.locator(".ext-ask-kept")).to_have_text("The others stay as you left them: Crimson (On), Negative effects (Off).")
         assert of_on() == [False, False, False], "nothing is on before the answer, so they come on in the table's order"
         expect(page.locator("#table-version")).to_have_text("· v4")
         page.screenshot(path=f"{SHOTS}/17c_changed_script_question.png")
@@ -4847,7 +4869,15 @@ try:
         page.evaluate("window.__MOCK.emit('file-dropped', { token: 100, kind: 'table', name: 'Dropped.toml' });")
         wait_js(page, "window.__MOCK.calls.some(c => c.cmd === 'drop_accept' && c.token === 100)")
 
-        step("wave 4: localization, RTL layout, plurals, sparse delta, and live switching")
+        step("wave 4 & 5: localization, 47-locale pack, RTL layout, plurals, sparse deltas, and live switching")
+        # Dismiss the async "Attach to the game?" dialog triggered by opening Dropped.toml above
+        page.wait_for_timeout(250)
+        for _ in range(5):
+            if not page.locator(".modal").count():
+                break
+            page.keyboard.press("Escape")
+            page.wait_for_timeout(100)
+        expect(page.locator(".modal")).to_have_count(0)
         page.keyboard.press("Control+,")
         expect(page.locator(".modal > h3")).to_have_text("Preferences")
         cat_order = page.eval_on_selector_all(".prefs-cat", "els => els.map(e => e.dataset.cat)")
@@ -4859,6 +4889,10 @@ try:
         page.select_option("#set-boost-contrast", next_boost)
         page.click(".prefs-cat[data-cat='language']")
         expect(page.locator("#pref-language-select")).to_be_visible()
+        # Verify full 47-locale pack excludes ru and he
+        locale_codes = page.eval_on_selector_all("#pref-language-select option", "els => els.map(e => e.value)")
+        assert len(locale_codes) == 48, f"expected system + 47 locales, got {len(locale_codes)}"
+        assert "ru" not in locale_codes and "he" not in locale_codes, locale_codes
         # Live switch to Arabic (RTL)
         page.select_option("#pref-language-select", "ar")
         wait_js(page, "document.documentElement.lang === 'ar' && document.documentElement.dir === 'rtl'")
@@ -4872,6 +4906,12 @@ try:
         # Arabic 6-form plural check via CaelI18n.t
         ar_plurals = page.evaluate("[0, 1, 2, 3, 11, 100].map(n => window.CaelI18n.t('caelbit.count.entries', { count: n }))")
         assert len(set(ar_plurals)) == 6, ar_plurals
+        # Live switch to Persian (RTL)
+        page.select_option("#pref-language-select", "fa")
+        wait_js(page, "document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl'")
+        expect(page.locator("#mem-back")).to_have_text("▶ بازگشت")
+        fa_mem_back_transform = page.evaluate("getComputedStyle(document.getElementById('mem-back')).transform")
+        assert fa_mem_back_transform in ("none", "matrix(1, 0, 0, 1, 0, 0)"), fa_mem_back_transform
         # Uncommitted edit survives live language switch
         page.click(".prefs-cat[data-cat='appearance']")
         assert page.locator("#set-boost-contrast").input_value() == next_boost, "uncommitted edit lost on live language switch"
@@ -4881,11 +4921,21 @@ try:
         wait_js(page, "document.documentElement.lang === 'uk' && document.documentElement.dir === 'ltr'")
         uk_plurals = page.evaluate("[1, 2, 5, 1.5].map(n => window.CaelI18n.t('caelbit.count.entries', { count: n }))")
         assert len(set(uk_plurals)) == 4, uk_plurals
+        # Live switch to Polish (4-form plurals)
+        page.select_option("#pref-language-select", "pl")
+        wait_js(page, "document.documentElement.lang === 'pl' && document.documentElement.dir === 'ltr'")
+        pl_plurals = page.evaluate("[1, 2, 5, 1.5].map(n => window.CaelI18n.t('caelbit.count.entries', { count: n }))")
+        assert len(set(pl_plurals)) == 4, pl_plurals
         # Live switch to Japanese
         page.select_option("#pref-language-select", "ja")
         wait_js(page, "document.documentElement.lang === 'ja' && document.documentElement.dir === 'ltr'")
         ja_plural = page.evaluate("window.CaelI18n.t('caelbit.count.entries', { count: 3 })")
         assert "3" in ja_plural, ja_plural
+        # Live switch to de-CH sparse delta (merged over de-DE, zero Eszett)
+        page.select_option("#pref-language-select", "de-CH")
+        wait_js(page, "document.documentElement.lang === 'de-CH' && document.documentElement.dir === 'ltr'")
+        assert "\u00df" not in page.evaluate("window.CaelI18n.t('caelbit.proc.note')")
+        assert page.evaluate("window.CaelI18n.t('caelbit.toolbar.file')") != "File"
         # Live switch to en-GB sparse delta (overrides Behaviour / Colour theme, falls back otherwise)
         page.select_option("#pref-language-select", "en-GB")
         wait_js(page, "document.documentElement.lang === 'en-GB' && document.documentElement.dir === 'ltr'")

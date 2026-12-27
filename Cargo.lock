@@ -227,8 +227,8 @@ dependencies = [
 
 [[package]]
 name = "cael-core"
-version = "0.3.3"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.3.3#b90acdec7c007903373956ce84bff11b1a73e10d"
+version = "0.4.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.4.0#beb0a6ea071b70202a87ba17b7e9a8a078dad35b"
 dependencies = [
  "cael-i18n",
  "dirs",
@@ -243,8 +243,8 @@ dependencies = [
 
 [[package]]
 name = "cael-i18n"
-version = "0.3.3"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.3.3#b90acdec7c007903373956ce84bff11b1a73e10d"
+version = "0.4.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.4.0#beb0a6ea071b70202a87ba17b7e9a8a078dad35b"
 dependencies = [
  "flate2",
  "serde",
@@ -253,8 +253,8 @@ dependencies = [
 
 [[package]]
 name = "cael-ui"
-version = "0.3.3"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.3.3#b90acdec7c007903373956ce84bff11b1a73e10d"
+version = "0.4.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.4.0#beb0a6ea071b70202a87ba17b7e9a8a078dad35b"
 
 [[package]]
 name = "caelbit"

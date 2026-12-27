@@ -3172,9 +3172,7 @@
         ptrCountEl.textContent = tCount('caelbit.count.chains', total);
       }
     } else {
-      ptrCountEl.textContent = out.target != null
-        ? tStr('caelbit.pointer.no_chains', null, 'No pointer chains')
-        : tStr('caelbit.pointer.no_scan_yet', null, 'No pointer scan yet');
+      ptrCountEl.textContent = tStr('caelbit.pointer.no_chains', null, 'No pointer chains');
     }
     const pages = Math.max(1, Math.ceil(total / PAGE));
     $('#ptr-range').textContent = total > PAGE
@@ -3719,7 +3717,7 @@
       '-',
       { label: tStr('caelbit.ctx.follow_pointer', null, 'Follow pointer'), disabled: ptr == null, hint: '', title: ptr != null ? hexA(ptr) : '', action: () => openMemory(ptr, vt) },
       { label: tStr('caelbit.ctx.start_from_here', null, 'Start from here'), disabled: a === m.anchor, hint: '', action: () => openMemory(a, vt) },
-      { label: tStr('caelbit.mem.back', null, 'Back'), shortcut: 'Backspace', disabled: !m.history.length, hint: '', action: memBack },
+      { label: tStr('caelbit.mem.back', null, '◀ Back').replace(/^[◀▶]\s*/, ''), shortcut: 'Backspace', disabled: !m.history.length, hint: '', action: memBack },
       { label: tStr('caelbit.ctx.pointer_scan', null, 'Pointer scan for this address…'), disabled: !att, hint: '', action: () => startPointerFor(a, vt) },
       '-',
       { label: tStr('caelbit.ctx.copy', null, 'Copy'), items: [
@@ -3857,7 +3855,7 @@
       if (problem) kids.push(h('div', { id: 'claude-error', class: 'claude-error', text: c.error || tStr('caelbit.claude.error_fallback', null, "The connection couldn't start.") }));
       if (c.running) {
         const copyCmd = h('button', { id: 'claude-copy-command', class: 'btn small', text: tStr('caelbit.claude.copy_cmd', null, 'Copy the setup command') });
-        copyCmd.addEventListener('click', () => copyText(c.command, tStr('caelbit.claude.copy_cmd', null, 'Copy the setup command')));
+        copyCmd.addEventListener('click', () => copyText(c.command, tStr('caelbit.claude.copy_cmd', null, 'Copy the setup command').replace(/^Copy\s+/i, '')));
         kids.push(h('div', { id: 'claude-setup', class: 'claude-setup' },
           h('b', { text: tStr('caelbit.claude.setup_title', null, 'Connect Claude to it (once)') }),
           h('div', {},
@@ -6134,7 +6132,7 @@
   async function changeResultValues(addrs) {
     if (!S.attached) { toast(tStr('caelbit.scan.choose_program_first', null, 'Choose a program first (button at the top left).')); return; }
     const text = await promptBox({
-      title: tStr('caelbit.mem.change_btn', null, 'Change'),
+      title: tStr('caelbit.ctx.change_value', null, 'Change value…').replace(/…$/, ''),
       label: addrs.length > 1
         ? tStr('caelbit.entry.set_value_many', { count: fmtInt(addrs.length), places: tCount('caelbit.count.places', addrs.length) }, `New value for ${fmtInt(addrs.length)} entries (${tCount('caelbit.count.places', addrs.length)} in memory):`)
         : tStr('caelbit.entry.set_value_placeholder', null, 'new value'),
@@ -6231,7 +6229,7 @@
       (() => {
         const ways = new Set(items.map(e => freezeWay(e.entry)));
         return {
-          label: tStr('caelbit.ctx.when_frozen', null, 'When frozen'), disabled: !allNumbers, hint: '',
+          label: tStr('caelbit.ctx.when_frozen', null, 'When frozen'), disabled: !allNumbers, hint: 'Only numbers can be frozen one way: text is neither higher nor lower',
           items: freezeWays().map(([key, label, about]) => ({ label, title: about, checked: ways.size === 1 && ways.has(key), action: () => patchEntries(ids, { freeze: key }) })),
         };
       })(),
@@ -6425,7 +6423,7 @@
     S.lastArea = 'table';
     if (copyRow) {
       const k = Number(copyRow.dataset.k);
-      openMenu(e.clientX, e.clientY, copyRowMenuItems(Number(copyRow.dataset.parent), k), tStr('caelbit.table.copy_label', { index: fmtInt(k + 1) }, `copy ${k + 1}`));
+      openMenu(e.clientX, e.clientY, copyRowMenuItems(Number(copyRow.dataset.parent), k), tStr('caelbit.table.copy_label', { index: fmtInt(k + 1) }, `Copy ${k + 1}`).replace(/^\p{Ll}/u, c => c.toUpperCase()));
       return;
     }
     if (gr) { openMenu(e.clientX, e.clientY, groupMenuItems(gr.dataset.group), `${tStr('caelbit.ctx.group', null, 'Group')}: ${gr.dataset.group}`); return; }

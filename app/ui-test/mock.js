@@ -327,13 +327,30 @@
     const clean = String(raw || '').trim().toLowerCase();
     return /^[a-z0-9_-]{1,64}$/.test(clean) ? clean : 'default';
   };
-  const MOCK_LOCALES = [
-    { code: 'en-US', name: 'English (US)', native_name: 'English (US)', dir: 'ltr', source: 'builtin' },
-    { code: 'en-GB', name: 'English (UK)', native_name: 'English (UK)', dir: 'ltr', source: 'builtin' },
-    { code: 'ar', name: 'Arabic', native_name: 'العربية', dir: 'rtl', source: 'builtin' },
-    { code: 'uk', name: 'Ukrainian', native_name: 'Українська', dir: 'ltr', source: 'builtin' },
-    { code: 'ja', name: 'Japanese', native_name: '日本語', dir: 'ltr', source: 'builtin' },
+  const DEFAULT_MOCK_LOCALES = [
+    { code: 'en-US', name: 'English (US)', native_name: 'English (US)', dir: 'ltr', fallback: null, source: 'builtin' },
+    { code: 'en-GB', name: 'English (UK)', native_name: 'English (UK)', dir: 'ltr', fallback: 'en-US', source: 'builtin' },
+    { code: 'ar', name: 'Arabic', native_name: 'العربية', dir: 'rtl', fallback: 'en-US', source: 'builtin' },
+    { code: 'uk', name: 'Ukrainian', native_name: 'Українська', dir: 'ltr', fallback: 'en-US', source: 'builtin' },
+    { code: 'ja', name: 'Japanese', native_name: '日本語', dir: 'ltr', fallback: 'en-US', source: 'builtin' },
   ];
+  const MOCK_LOCALES = Array.isArray(window.__MOCK_LOCALES_META) && window.__MOCK_LOCALES_META.length
+    ? window.__MOCK_LOCALES_META
+    : DEFAULT_MOCK_LOCALES;
+  function localeFallbackChain(code, allMeta) {
+    const byCode = new Map(allMeta.map(l => [l.code, l]));
+    const chain = [];
+    const seen = new Set();
+    let cur = code;
+    while (cur && !seen.has(cur) && chain.length < 8) {
+      seen.add(cur);
+      chain.push(cur);
+      const entry = byCode.get(cur);
+      cur = entry && entry.fallback ? entry.fallback : null;
+    }
+    if (!seen.has('en-US')) chain.push('en-US');
+    return chain.reverse();
+  }
   function sanitizeConfigLanguage(raw) {
     if (typeof raw !== 'string') return 'system';
     const trimmed = raw.trim();
@@ -382,8 +399,14 @@
       'caelbit.tabs.log': 'Log',
     };
     const allLocales = window.__MOCK_LOCALES && typeof window.__MOCK_LOCALES === 'object' ? window.__MOCK_LOCALES : null;
-    const enCatalog = allLocales && allLocales['en-US'] && typeof allLocales['en-US'] === 'object' ? allLocales['en-US'] : {};
-    const activeCatalog = allLocales && match.code !== 'en-US' && allLocales[match.code] && typeof allLocales[match.code] === 'object' ? allLocales[match.code] : {};
+    const mergedCatalog = {};
+    if (allLocales) {
+      for (const code of localeFallbackChain(match.code, MOCK_LOCALES)) {
+        if (allLocales[code] && typeof allLocales[code] === 'object') {
+          Object.assign(mergedCatalog, allLocales[code]);
+        }
+      }
+    }
     const overrides = M.i18nStrings && typeof M.i18nStrings === 'object' ? M.i18nStrings : {};
     return {
       config_language,
@@ -391,7 +414,7 @@
       system_locale,
       dir: match.dir,
       available_locales: MOCK_LOCALES.map(l => ({ ...l })),
-      strings: Object.assign({}, baseStrings, enCatalog, activeCatalog, overrides),
+      strings: Object.assign({}, baseStrings, mergedCatalog, overrides),
       locales_dir_display: '%APPDATA%\\Cael\\CaelBit\\locales',
       shared_locales_dir_display: '%APPDATA%\\Cael\\locales',
       load_warnings: Array.isArray(M.i18nWarnings) ? M.i18nWarnings.map(w => ({ ...w })) : [],

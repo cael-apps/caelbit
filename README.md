@@ -26,7 +26,7 @@ CaelBit covers the everyday parts of Cheat Engine: value scanning, freezing, hot
 - **Fast Memory & Pointer Scanning:** Multi-threaded exact, range, unknown-initial, and relative scans (`1`/`2`/`4`/`8`-byte integers, `float`, `double`, UTF-8/UTF-16 text, byte patterns), Undo scan, and multi-level pointer scanning saved in `.caelbit-ptr` files.
 - **Flexible Tables & One-File Sharing:** TOML tables (`format = 1`) with nested `/` groups, one-way freezes (*Hold at one value*, *Don't let it drop*, *Don't let it rise*), linked copies, multipliers, value-name lists, customizable/reorderable columns, and single-file `.zip` table bundles read directly in memory without unpacking.
 - **Sandboxed Rhai Extensions & Safe Readmes:** Game-specific `.rhai` scripts add buttons, toggles, number inputs, live labels, searchable pickers, and global hotkeys, alongside read-only Markdown readmes rendered as plain DOM text.
-- **Offline-First Localization:** 5 embedded seed locales (`en-US`, `en-GB`, `ar` with RTL chrome mirroring and LTR-isolated technical tables/inputs/hex/memory/Log, `uk`, `ja`), live switching under **Preferences → Language**, localized `Default` / `High Contrast` built-in theme names, and user drop-in `.json` catalog support.
+- **Offline-First Localization:** 47 embedded built-in locales (40 full base catalogs + 7 sparse regional deltas; `ar` and `fa` include RTL chrome mirroring with LTR-isolated technical tables/inputs/hex/memory/Log), live switching under **Preferences → Language**, localized `Default` / `High Contrast` built-in theme names, and user drop-in `.json` catalog support.
 - **Opt-In Local Claude MCP Integration:** Built-in localhost-only HTTP MCP server + `CaelBit-for-Claude.mcpb` extension (`caelbit-claude`) with bearer-key auth, explicit origin rejection, and full activity logging.
 
 ---
@@ -621,13 +621,14 @@ Save the file, then quit and reopen the Claude desktop app. Other MCP clients ca
 
 ### Localization
 
-CaelBit embeds 5 seed locales completely offline (gzip-compressed at build time):
+CaelBit embeds 47 built-in locales completely offline (gzip-compressed at build time): 40 full base catalogs plus 7 sparse regional deltas (excluding `ru` and `he`).
 
-- `en-US` — English (US, default base catalog)
-- `en-GB` — English (UK, sparse regional delta)
-- `ar` — Arabic (full RTL chrome layout mirroring and 6-form CLDR plurals, while technical tables, address/number/hotkey inputs, raw hex, the memory viewer, and the **Log** stay LTR-isolated)
-- `uk` — Ukrainian (4-form CLDR plurals)
-- `ja` — Japanese
+- **Americas & Western Europe:** `en-US` (base), `en-GB` (delta → `en-US`), `en-CA` (delta → `en-US`), `en-AU` (delta → `en-GB`), `es-ES`, `es-419` (delta → `es-ES`), `fr-FR`, `fr-CA` (delta → `fr-FR`), `de-DE`, `de-CH` (delta → `de-DE`, Swiss Orthography without `ß`), `pt-BR`, `pt-PT` (delta → `pt-BR`), `ht`, `nl`, `it`, `ca`
+- **Nordics, Central & Eastern Europe:** `fi`, `sv`, `nb`, `da`, `uk` (4-form plurals), `pl` (4-form plurals), `cs` (4-form plurals), `sk` (4-form plurals), `hr` (3-form plurals), `ro` (3-form plurals), `lt` (4-form plurals), `hu`, `tr`, `el`, `bg`, `et`
+- **Middle East (RTL) & Africa:** `ar` (RTL, 6-form plurals), `fa` (RTL), `sw`, `af`, `am`, `ha`, `yo`
+- **Asia:** `ja`, `ko`, `zh-CN`, `zh-TW`, `hi`, `id`, `vi`, `th`
+
+In RTL locales (`ar`, `fa`), application chrome mirrors while technical tables, address/number/hotkey inputs, raw hex, the memory viewer, and the **Log** stay LTR-isolated.
 
 Open **Preferences → Language** (`Ctrl+,`, identified by a globe icon; preference categories are sorted alphabetically for the active locale via `Intl.Collator`) to:
 
