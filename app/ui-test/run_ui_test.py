@@ -4854,8 +4854,9 @@ try:
         assert cat_order == ["appearance", "behavior", "language", "performance", "security", "table"], cat_order
         expect(page.locator(".prefs-cat[data-cat='language'] svg")).to_have_count(1)
         # Make an uncommitted edit in Appearance before switching languages live
-        orig_boost = page.locator("#set-boost-contrast").is_checked()
-        page.locator("#set-boost-contrast").set_checked(not orig_boost)
+        orig_boost = page.locator("#set-boost-contrast").input_value()
+        next_boost = "on" if orig_boost == "off" else "off"
+        page.select_option("#set-boost-contrast", next_boost)
         page.click(".prefs-cat[data-cat='language']")
         expect(page.locator("#pref-language-select")).to_be_visible()
         # Live switch to Arabic (RTL)
@@ -4873,7 +4874,7 @@ try:
         assert len(set(ar_plurals)) == 6, ar_plurals
         # Uncommitted edit survives live language switch
         page.click(".prefs-cat[data-cat='appearance']")
-        assert page.locator("#set-boost-contrast").is_checked() is (not orig_boost), "uncommitted edit lost on live language switch"
+        assert page.locator("#set-boost-contrast").input_value() == next_boost, "uncommitted edit lost on live language switch"
         # Live switch to Ukrainian (4-form plurals)
         page.click(".prefs-cat[data-cat='language']")
         page.select_option("#pref-language-select", "uk")
