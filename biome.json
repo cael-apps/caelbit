@@ -8,6 +8,7 @@
       "app/ui/base-tokens.css",
       "app/ui/chrome.css",
       "app/ui/chrome.js",
+      "app/ui/i18n.js",
       "app/ui/themes/*.css"
     ]
   },

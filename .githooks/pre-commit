@@ -25,7 +25,7 @@ fi
 
 if command -v biome >/dev/null 2>&1; then
   echo "[pre-commit] Running Biome lint..."
-  biome lint app/ui/app.js app/ui/app.css app/ui/base-tokens.css app/ui/chrome.css app/ui/chrome.js app/ui/themes
+  biome lint app/ui/i18n.js app/ui/app.js app/ui/app.css app/ui/base-tokens.css app/ui/chrome.css app/ui/chrome.js app/ui/themes
 else
   echo "[pre-commit] Note: 'biome' not found on PATH; skipping JS/CSS lint (install standalone CLI: winget install biomejs.biome)."
 fi

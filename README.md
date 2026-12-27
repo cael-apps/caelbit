@@ -26,6 +26,7 @@ CaelBit covers the everyday parts of Cheat Engine: value scanning, freezing, hot
 - **Fast Memory & Pointer Scanning:** Multi-threaded exact, range, unknown-initial, and relative scans (`1`/`2`/`4`/`8`-byte integers, `float`, `double`, UTF-8/UTF-16 text, byte patterns), Undo scan, and multi-level pointer scanning saved in `.caelbit-ptr` files.
 - **Flexible Tables & One-File Sharing:** TOML tables (`format = 1`) with nested `/` groups, one-way freezes (*Hold at one value*, *Don't let it drop*, *Don't let it rise*), linked copies, multipliers, value-name lists, customizable/reorderable columns, and single-file `.zip` table bundles read directly in memory without unpacking.
 - **Sandboxed Rhai Extensions & Safe Readmes:** Game-specific `.rhai` scripts add buttons, toggles, number inputs, live labels, searchable pickers, and global hotkeys, alongside read-only Markdown readmes rendered as plain DOM text.
+- **Offline-First Localization:** 5 embedded seed locales (`en-US`, `en-GB`, `ar` with RTL chrome mirroring and LTR-isolated technical tables/inputs/hex/memory/Log, `uk`, `ja`), live switching under **Preferences → Language**, localized `Default` / `High Contrast` built-in theme names, and user drop-in `.json` catalog support.
 - **Opt-In Local Claude MCP Integration:** Built-in localhost-only HTTP MCP server + `CaelBit-for-Claude.mcpb` extension (`caelbit-claude`) with bearer-key auth, explicit origin rejection, and full activity logging.
 
 ---
@@ -618,13 +619,36 @@ Save the file, then quit and reopen the Claude desktop app. Other MCP clients ca
 - **Hotkeys don't work:** make sure a program is attached and the game window is in front. If the game runs as administrator, CaelBit has to as well.
 - **Settings shows "Problem" next to Let Claude use CaelBit:** another program is using the same port. Open *Address, key and port*, type another port such as `47900`, and click **Use this port**.
 
+### Localization
+
+CaelBit embeds 5 seed locales completely offline (gzip-compressed at build time):
+
+- `en-US` — English (US, default base catalog)
+- `en-GB` — English (UK, sparse regional delta)
+- `ar` — Arabic (full RTL chrome layout mirroring and 6-form CLDR plurals, while technical tables, address/number/hotkey inputs, raw hex, the memory viewer, and the **Log** stay LTR-isolated)
+- `uk` — Ukrainian (4-form CLDR plurals)
+- `ja` — Japanese
+
+Open **Preferences → Language** (`Ctrl+,`, identified by a globe icon; preference categories are sorted alphabetically for the active locale via `Intl.Collator`) to:
+
+- Switch languages immediately without restarting, or keep **System default** active to follow your OS locale (`language = "system"` in `settings.json`).
+- Inspect any catalog load warnings, reload edited catalogs with **Reload Locales**, or open your user folder with **Open Locales Folder**.
+- Export a full starter catalog (**Export Translation Template…**, suggested as `caelbit-en-US.json`) or the currently active merged catalog (**Export Current Locale…**) through a localized save dialog.
+
+Place custom `<tag>.json` drop-in catalogs (named by canonical BCP 47 tag, e.g., `fr.json`) in either directory:
+
+- **App-specific:** `%APPDATA%\Cael\CaelBit\locales\` (Windows) / `~/.config/cael/caelbit/locales/` (Linux)
+- **Shared publisher (all CaelApps):** `%APPDATA%\Cael\locales\` (Windows) / `~/.config/cael/locales/` (Linux)
+
+Built-in `Default` and `High Contrast` theme names are localized in Preferences and the Command Palette, while named palette themes and user `.css` themes keep their names. The **Log** stream, `caelbit-mcp` / `caelbit-claude` MCP tools, raw hex bytes/addresses, and native table/pointer/extension file dialogs remain English-only (only the locale export save dialog title is localized).
+
 ---
 
 ## Data Locations
 
-- **Windows settings & custom themes:** `%APPDATA%\Cael\CaelBit\settings.json`, `themes\*.css`, and `custom.css`
+- **Windows settings, locales & custom themes:** `%APPDATA%\Cael\CaelBit\settings.json`, `locales\*.json`, `themes\*.css`, and `custom.css` (shared drop-in locales: `%APPDATA%\Cael\locales\*.json`)
 - **Windows WebView2 ephemeral profile base:** `%LOCALAPPDATA%\Cael\CaelBit\WebView2` (`ephemeral-sw-<pid>` / `ephemeral-gpu-<pid>`)
-- **Linux settings & custom themes:** `~/.config/cael/caelbit/settings.json`, `themes/*.css`, and `custom.css`
+- **Linux settings, locales & custom themes:** `~/.config/cael/caelbit/settings.json`, `locales/*.json`, `themes/*.css`, and `custom.css` (shared drop-in locales: `~/.config/cael/locales/*.json`)
 - **Linux WebKit data location:** `~/.local/share/cael/caelbit/WebKit` (CaelBit runs WebKitGTK in incognito/ephemeral in-memory mode by default)
 
 ---
@@ -681,7 +705,7 @@ cargo build -p caelbit-core --bin testtarget
 cargo test --workspace
 cargo build -p caelbit --release
 cargo build -p caelbit-mcp --bin caelbit-claude --release
-biome lint app/ui/app.js app/ui/app.css app/ui/base-tokens.css app/ui/chrome.css app/ui/chrome.js app/ui/themes
+biome lint app/ui/i18n.js app/ui/app.js app/ui/app.css app/ui/base-tokens.css app/ui/chrome.css app/ui/chrome.js app/ui/themes
 ```
 
 The release binaries are output to `target\release\caelbit.exe` and `target\release\caelbit-claude.exe`. (When cross-compiling with `x86_64-pc-windows-gnu`, `WebView2Loader.dll` is placed alongside `caelbit.exe` and must stay next to it.)
@@ -715,7 +739,7 @@ bash scripts/ci/release.sh build
 | `crates/caelbit-core` | Memory access, scanning, pointer scanning, address syntax, table format, `.CT` import, Rhai extensions, hotkeys, engine detection, path/file hardening |
 | `crates/caelbit-app` | Application state, attached process, scans, table, freezing, hotkeys, extensions, appearance settings |
 | `crates/caelbit-mcp` | Localhost MCP server, tools, `caelbit-claude` helper binary, Claude `.mcpb` manifest (`bundle`), and interop tests (`interop`) |
-| `app` | Tauri v2 desktop window shell, commands, contrast tests (`app/tests`), and vanilla HTML/CSS/JS interface (`app/ui`) |
+| `app` | Tauri v2 desktop window shell, commands, contrast tests (`app/tests`), embedded seed catalogs (`app/locales`), and vanilla HTML/CSS/JS interface (`app/ui`) |
 | `app/ui-test` | Browser UI test suite against a mock IPC backend |
 | `app/e2e` | End-to-end test suite against `testtarget` |
 | `examples` | Example table, readme, and Rhai extension |
