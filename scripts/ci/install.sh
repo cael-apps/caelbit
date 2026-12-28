@@ -19,9 +19,12 @@ if [ ! -f /.dockerenv ] && [ ! -f /run/.containerenv ] && [ "${CAELBIT_INSTALL_O
 fi
 
 as_root() { if [ "$(id -u)" -eq 0 ]; then "$@"; else sudo "$@"; fi; }
-apt_install() { as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"; }
-
-as_root apt-get update -q
+# Only fetches something when a package is missing: the pipeline's image has them all.
+apt_install() {
+  dpkg -s "$@" >/dev/null 2>&1 && return 0
+  [ -n "${apt_updated:-}" ] || { as_root apt-get update -q; apt_updated=1; }
+  as_root env DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-install-recommends "$@"
+}
 
 for what in "$@"; do
   echo "::group::Installing: $what"
@@ -49,8 +52,10 @@ for what in "$@"; do
     window)
       apt_install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
         libssl-dev webkit2gtk-driver xvfb python3-pip
-      python3 -m pip install --break-system-packages --quiet playwright selenium
-      python3 -m playwright install --with-deps chromium
+      if ! python3 -c 'import playwright, selenium' 2>/dev/null; then
+        python3 -m pip install --break-system-packages --quiet playwright selenium
+        python3 -m playwright install --with-deps chromium
+      fi
       [ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
       command -v tauri-driver >/dev/null 2>&1 || cargo install tauri-driver --locked
       ;;

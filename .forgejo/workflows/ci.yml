@@ -5,6 +5,8 @@ on:
     branches: ['**']
   workflow_dispatch:
 
+# `cael-ci` runs in an image that already has the tools below. The install steps
+# check first and only fetch what is missing, so any Ubuntu 24.04 works too.
 jobs:
   privacy:
     name: privacy
@@ -32,7 +34,7 @@ jobs:
 
   linux:
     name: linux
-    runs-on: ubuntu-24.04
+    runs-on: cael-ci
     steps:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v4
@@ -72,7 +74,7 @@ jobs:
 
   windows-wine:
     name: windows-wine
-    runs-on: ubuntu-24.04
+    runs-on: cael-ci
     steps:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v4
@@ -96,7 +98,7 @@ jobs:
 
   window:
     name: window
-    runs-on: ubuntu-24.04
+    runs-on: cael-ci
     steps:
       - name: Checkout
         uses: https://data.forgejo.org/actions/checkout@v4
