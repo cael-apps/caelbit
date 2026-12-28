@@ -765,7 +765,7 @@ try:
     WebDriverWait(driver, 5).until(lambda d: d.execute_script("return document.activeElement ? document.activeElement.className : ''") == "pick-search")
     # a word typed is looked for in the notes too
     q(".pick-pop .pick-search").send_keys("dou")
-    WebDriverWait(driver, 5).until(lambda d: texts(".pick-pop .pick-count") == ["1 of 3 matches"])
+    WebDriverWait(driver, 5).until(lambda d: texts(".pick-pop .pick-count") == ["1 of 3 match"])
     assert texts(".pick-pop .pick-row .t") == ["200"]
     driver.save_screenshot(f"{SHOTS}/04f_ext_picker.png")
     q(".pick-pop .pick-search").send_keys(Keys.ENTER)
