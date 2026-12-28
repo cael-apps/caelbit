@@ -1241,6 +1241,29 @@
     });
   }
 
+  function orderLocales(locales, localeTag) {
+    if (!Array.isArray(locales)) return [];
+    const list = locales.filter((entry) => entry && typeof entry.code === "string");
+    const loc =
+      typeof localeTag === "string" && localeTag.trim()
+        ? localeTag.trim()
+        : window.CaelI18n?.getLocale?.() || "en-US";
+    let collator = null;
+    if (typeof Intl !== "undefined" && typeof Intl.Collator === "function") {
+      try {
+        collator = new Intl.Collator(loc, { sensitivity: "base", numeric: true });
+      } catch (_err) {
+        collator = null;
+      }
+    }
+    return list.slice().sort((a, b) => {
+      const la = String(a.native_name || a.name || a.code);
+      const lb = String(b.native_name || b.name || b.code);
+      const cmp = collator ? collator.compare(la, lb) : la.localeCompare(lb);
+      return cmp !== 0 ? cmp : a.code.localeCompare(b.code);
+    });
+  }
+
   function resolveLocaleNativeName(availableLocales, code) {
     if (!code) return "";
     const target = String(code).toLowerCase();
@@ -1326,18 +1349,39 @@
         );
         select.appendChild(sysOpt);
 
-        availableLocales.forEach((entry) => {
-          if (!entry || typeof entry.code !== "string") return;
+        let langCollator = null;
+        if (typeof Intl !== "undefined" && typeof Intl.Collator === "function") {
+          try {
+            langCollator = new Intl.Collator(activeLocale, { sensitivity: "base", numeric: true });
+          } catch (_err) {
+            langCollator = null;
+          }
+        }
+        const customBadge = tr("common.prefs.language.badge_custom", "Custom");
+        const modifiedBadge = tr("common.prefs.language.badge_modified", "Modified");
+        const orderedLocales = availableLocales
+          .filter((entry) => entry && typeof entry.code === "string")
+          .map((entry) => {
+            const nativeName = String(entry.native_name || entry.name || entry.code);
+            let suffix = "";
+            if (entry.source === "custom") {
+              suffix = ` (${customBadge})`;
+            } else if (entry.source === "modified") {
+              suffix = ` (${modifiedBadge})`;
+            }
+            return { entry, label: `${nativeName}${suffix}` };
+          })
+          .sort((a, b) => {
+            const cmp = langCollator
+              ? langCollator.compare(a.label, b.label)
+              : a.label.localeCompare(b.label);
+            return cmp !== 0 ? cmp : a.entry.code.localeCompare(b.entry.code);
+          });
+
+        orderedLocales.forEach(({ entry, label: optLabel }) => {
           const opt = document.createElement("option");
           opt.value = entry.code;
-          const nativeName = String(entry.native_name || entry.name || entry.code);
-          let suffix = "";
-          if (entry.source === "custom") {
-            suffix = ` (${tr("common.prefs.language.badge_custom", "Custom")})`;
-          } else if (entry.source === "modified") {
-            suffix = ` (${tr("common.prefs.language.badge_modified", "Modified")})`;
-          }
-          opt.textContent = `${nativeName}${suffix}`;
+          opt.textContent = optLabel;
           select.appendChild(opt);
         });
 
@@ -3227,6 +3271,8 @@
     renderTabBar,
     themeDisplayName,
     orderThemes,
+    orderPrefsCategories,
+    orderLocales,
     showToast,
     wireGlobalShortcuts,
   };

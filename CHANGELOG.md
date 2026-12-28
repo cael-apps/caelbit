@@ -8,6 +8,12 @@ Release automation reads each `## <version>` section directly as the release not
 
 ## [Unreleased]
 
+### Fixed
+- **Preferences Locale-Aware Sorting (`cael-kit v0.6.2`):** Sorted the **Preferences → Language** dropdown (`#pref-language-select`) alphabetically after `System default` via `Intl.Collator(activeLocale, { sensitivity: "base", numeric: true })`, synced `app/ui/chrome.js` from `cael-kit v0.6.2`, and updated `openSettings()` to default to the first alphabetically sorted category for the active locale instead of hardcoding `'appearance'`.
+
+### Changed
+- **UI Conformance Suite:** Updated `scripts/ci/cael_ui_conformance.py` and `app/ui-test/run_ui_test.py` to assert alphabetical Preferences category and language option ordering after live locale switches (`ar`, `de-CH`).
+
 ## 0.17.3
 
 ### Fixed

@@ -4622,7 +4622,7 @@ try:
         expect(page.locator(".modal > h3")).to_have_text("About CaelBit")
         expect(page.locator("img.about-icon")).to_have_attribute("src", "icon-128.png")
         expect(page.locator(".about-name")).to_have_text("CaelBit")
-        expect(page.locator(".about-ver")).to_have_text("v0.17.3")
+        expect(page.locator(".about-ver")).to_have_text("v0.17.4")
         expect(page.locator("#btn-check-updates")).to_have_class(re.compile(r"\bprimary\b"))
         expect(page.locator(".about-credits")).to_have_text("MIT License · Fonts: Atkinson Hyperlegible (SIL OFL 1.1)")
         page.click("#btn-about-repo")
@@ -4827,7 +4827,7 @@ try:
         expect(page.locator("#btn-check-updates")).to_have_text(re.compile(r"^Checked \(wait \d+s\)$"))
         # advance fake clock past 30s UI cooldown and test update_available
         page.keyboard.press("Escape")
-        page.evaluate("window.__FAKE_OFFSET += 31000; window.__MOCK.updateResult = { status: 'update_available', current_version: '0.17.3', latest_version: 'v0.18.0', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.18.0', message: 'Update available: v0.18.0 (current: v0.17.3).', retry_after_secs: 300 };")
+        page.evaluate("window.__FAKE_OFFSET += 31000; window.__MOCK.updateResult = { status: 'update_available', current_version: '0.17.4', latest_version: 'v0.18.0', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.18.0', message: 'Update available: v0.18.0 (current: v0.17.4).', retry_after_secs: 300 };")
         page.click("#btn-menu-about")
         expect(page.locator("#btn-check-updates")).to_be_enabled()
         expect(page.locator("#btn-check-updates")).to_have_text("Check for Updates…")
@@ -4841,7 +4841,7 @@ try:
         page.locator(".modal").last.locator("button:has-text('Copy Address')").click()
         wait_js(page, "navigator.clipboard.readText().then(t => t === 'https://github.com/cael-apps/caelbit/releases/tag/v0.18.0')")
         page.keyboard.press("Escape")
-        page.evaluate("window.__FAKE_OFFSET += 31000; window.__MOCK.updateResult = { status: 'error', current_version: '0.17.3', latest_version: null, release_url: null, message: 'Network request failed (offline or blocked).', retry_after_secs: 60 };")
+        page.evaluate("window.__FAKE_OFFSET += 31000; window.__MOCK.updateResult = { status: 'error', current_version: '0.17.4', latest_version: null, release_url: null, message: 'Network request failed (offline or blocked).', retry_after_secs: 60 };")
         page.click("#btn-menu-about")
         expect(page.locator("#btn-check-updates")).to_be_enabled()
         page.click("#btn-check-updates")
@@ -5063,6 +5063,12 @@ try:
             wait_js(page, f"document.documentElement.lang === {json.dumps(code)}")
 
         switch_locale("ar")
+        conf.assert_prefs_categories_sorted(page, tab_selector=".prefs-cat")
+        conf.assert_47_locale_selector(
+            page,
+            select_selector="#pref-language-select",
+            lang_tab_selector=".prefs-cat[data-cat='language']",
+        )
         conf.assert_rtl_chrome_and_ltr_isolates(
             page,
             ltr_selectors=("#res-wrap", "#entry-table", "#ptr-table", ".mem-main", "#log-list"),
@@ -5070,6 +5076,12 @@ try:
         )
         conf.assert_cldr_plurals(page, "caelbit.count.entries", switch_locale)
         switch_locale("de-CH")
+        conf.assert_prefs_categories_sorted(page, tab_selector=".prefs-cat")
+        conf.assert_47_locale_selector(
+            page,
+            select_selector="#pref-language-select",
+            lang_tab_selector=".prefs-cat[data-cat='language']",
+        )
         merged_de_ch = {**MOCK_LOCALES.get("de-DE", {}), **MOCK_LOCALES.get("de-CH", {})}
         conf.assert_de_ch_zero_eszett(page, merged_de_ch)
         page.select_option("#pref-language-select", "system")
