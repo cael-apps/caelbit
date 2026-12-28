@@ -289,7 +289,7 @@
 
   function focusablesIn(root) {
     const sel = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])';
-    return $$(sel, root).filter(el => !el.closest('.hidden, [hidden]') && el.getClientRects().length > 0);
+    return $$(sel, root).filter(el => el.tabIndex >= 0 && !el.closest('.hidden, [hidden]') && el.getClientRects().length > 0);
   }
 
   function severityIcon(level) {
@@ -315,8 +315,11 @@
   }
 
   function updateModalInert() {
+    const anyOpen = modalStack.length > 0;
     const app = $('#app');
-    if (app) app.inert = modalStack.length > 0;
+    if (app) app.inert = anyOpen;
+    const skipLink = $('#skip-link');
+    if (skipLink) skipLink.inert = anyOpen;
     modalStack.forEach((m, i) => {
       m.back.inert = i < modalStack.length - 1;
     });
@@ -4946,7 +4949,7 @@
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.17.2' }))),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.17.3' }))),
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,
@@ -5083,7 +5086,7 @@
       spellcheck: 'false',
       autocomplete: 'off',
     });
-    const list = h('div', { id: 'palette-list', class: 'palette-list', role: 'listbox', 'aria-label': tStr('common.a11y.command_palette_results', null, 'Command palette results') });
+    const list = h('div', { id: 'palette-list', class: 'palette-list', role: 'listbox', tabindex: '-1', 'aria-label': tStr('common.a11y.command_palette_results', null, 'Command palette results') });
     const paletteStatus = h('div', { id: 'palette-status', class: 'sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
     let filtered = [];
     let activeIdx = 0;

@@ -51,7 +51,7 @@
     ],
     customCss: '',
     ram: { app_bytes: 14 * 1024 * 1024, webview_bytes: 28 * 1024 * 1024, total_bytes: 42 * 1024 * 1024, webview_processes: 3 },
-    updateResult: { status: 'up_to_date', current_version: '0.17.2', latest_version: 'v0.17.2', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.17.2', message: 'You are up to date (v0.17.2).', retry_after_secs: 300 },
+    updateResult: { status: 'up_to_date', current_version: '0.17.3', latest_version: 'v0.17.3', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.17.3', message: 'You are up to date (v0.17.3).', retry_after_secs: 300 },
     pendingDrop: null,
     tableOpenFails: false,
     extBroken: false, // true: the Crimson Desert table also lists a script that can't be read
