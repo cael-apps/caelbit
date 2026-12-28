@@ -53,7 +53,10 @@ CaelBit is designed to be safe when opening tables, extensions, readmes, and `.C
   - If the archive includes `WebView2Loader.dll` (GNU toolchain builds), keep it in the same folder as `CaelBit.exe`.
   - CaelBit uses Microsoft Edge WebView2 (built into Windows 11 and most Windows 10 PCs). If missing, install Microsoft's Evergreen Bootstrapper: <https://developer.microsoft.com/microsoft-edge/webview2/>
   - To uninstall, delete the folder.
-- **Linux (`x64` / `ARM64`):** Download `caelbit-linux-x64.tar.gz` (or `caelbit-linux-arm64.tar.gz`) — or the corresponding `.deb` (Debian/Ubuntu) or `.rpm` (Fedora/RHEL/openSUSE) package — from [GitHub Releases](https://github.com/cael-apps/caelbit/releases), ensure GTK 3 and WebKitGTK 4.1 are installed (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0`), extract (or install), and run `caelbit`.
+- **Linux (`x64` / `ARM64`):** Download packages or portable archives from [GitHub Releases](https://github.com/cael-apps/caelbit/releases):
+  - **Debian / Ubuntu (`.deb`):** `sudo apt install ./caelbit-linux-x64.deb` (or `arm64`)
+  - **Fedora / RHEL / openSUSE (`.rpm`):** `sudo dnf install ./caelbit-linux-x64.rpm` (or `arm64`)
+  - **Portable archive (`.tar.gz`):** Ensure GTK 3 and WebKitGTK 4.1 are installed (`sudo apt install libgtk-3-0 libwebkit2gtk-4.1-0`), extract `caelbit-linux-x64.tar.gz` (or `caelbit-linux-arm64.tar.gz`), and run `caelbit`.
 - **Winget (Windows, when published):**
   ```powershell
   winget install Cael.CaelBit
@@ -630,7 +633,7 @@ CaelBit embeds 47 built-in locales completely offline (gzip-compressed at build 
 
 In RTL locales (`ar`, `fa`), application chrome mirrors while technical tables, address/number/hotkey inputs, raw hex, the memory viewer, and the **Log** stay LTR-isolated.
 
-Open **Preferences → Language** (`Ctrl+,`, identified by a globe icon; preference categories are sorted alphabetically for the active locale via `Intl.Collator`) to:
+Open **Preferences → Language** (`Ctrl+,`, identified by a globe icon; **Preferences** sidebar categories and Language/Color Theme/Font pickers are sorted alphabetically for the active locale via `Intl.Collator`) to:
 
 - Switch languages immediately without restarting, or keep **System default** active to follow your OS locale (`language = "system"` in `settings.json`).
 - Inspect any catalog load warnings, reload edited catalogs with **Reload Locales**, or open your user folder with **Open Locales Folder**.
@@ -722,6 +725,7 @@ sudo apt update && sudo apt install -y \
   libgtk-3-dev libwebkit2gtk-4.1-dev libsoup-3.0-dev pkg-config \
   fontconfig librsvg2-dev libayatana-appindicator3-dev libssl-dev
 
+cd /path/to/caelbit
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo build -p caelbit-core --bin testtarget
@@ -732,6 +736,7 @@ cargo build --workspace --release
 Cross-compiling Windows binaries from Linux (`mingw-w64` + `x86_64-pc-windows-gnu`):
 
 ```bash
+cd /path/to/caelbit
 bash scripts/ci/release.sh build
 ```
 
