@@ -5034,7 +5034,7 @@ try:
         conf.assert_atkinson_fonts_loaded(
             page,
             ui_selector="#toolbar",
-            mono_selector="#status-summary",
+            mono_selector="#log-list",
             expect_mono=True,
         )
         conf.assert_no_raw_i18n_leaks(page, extra_prefixes=("caelbit",))
