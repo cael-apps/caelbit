@@ -52,7 +52,7 @@ for what in "$@"; do
     window)
       apt_install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev \
         libssl-dev webkit2gtk-driver xvfb python3-pip
-      if ! python3 -c 'import playwright, selenium' 2>/dev/null; then
+      if ! python3 -c 'import os, selenium; from playwright.sync_api import sync_playwright; p = sync_playwright().start(); ok = os.path.isfile(p.chromium.executable_path); p.stop(); raise SystemExit(0 if ok else 1)' 2>/dev/null; then
         python3 -m pip install --break-system-packages --quiet playwright selenium
         python3 -m playwright install --with-deps chromium
       fi

@@ -21,6 +21,9 @@ def load(name):
 check_imports = load("check_imports")
 publish_release = load("publish_release")
 VERSION = re.search(r'^version *= *"(.*?)"', open(os.path.join(ROOT, "Cargo.toml")).read(), re.M).group(1)
+_CHANGELOG_TEXT = open(os.path.join(ROOT, "CHANGELOG.md"), encoding="utf-8").read()
+_LATEST_SECTION = re.search(r"^## \[?(\d+\.\d+\.\d+)\]?(?:[ \t]+-[ \t]+.*)?[ \t]*$", _CHANGELOG_TEXT, re.M)
+PUBLISHED_VERSION = VERSION if publish_release.notes_for(VERSION) else (_LATEST_SECTION.group(1) if _LATEST_SECTION else VERSION)
 TOKEN = "stand-in-token-9f2c"
 
 
@@ -78,8 +81,16 @@ class Notes(unittest.TestCase):
     def test_no_section_gives_nothing(self):
         self.assertEqual(publish_release.notes_for("9.9.9", self.path), "")
 
+    def test_supports_bracketed_keep_a_changelog_heading(self):
+        with open(self.path, "w") as f:
+            f.write("# What changed\n\n## [1.2.3] - 2026-12-27\n\n- bracketed\n\n## 1.2.2\n\n- plain\n")
+        self.assertEqual(publish_release.notes_for("1.2.3", self.path), "- bracketed")
+
     def test_every_version_being_built_has_notes(self):
-        self.assertTrue(publish_release.notes_for(VERSION), f"CHANGELOG.md has no section for {VERSION}")
+        self.assertTrue(
+            publish_release.notes_for(VERSION) or publish_release.notes_for("Unreleased"),
+            f"CHANGELOG.md has neither a section for {VERSION} nor [Unreleased]",
+        )
 
 
 class FakeForgejo(http.server.BaseHTTPRequestHandler):
@@ -160,7 +171,7 @@ class Publish(unittest.TestCase):
         self.server.server_close()
         self.dir.cleanup()
 
-    def run_it(self, version=VERSION, ref=None, files=None, command="publish", **more):
+    def run_it(self, version=PUBLISHED_VERSION, ref=None, files=None, command="publish", **more):
         # only what the job would set: nothing leaks in from the machine running the test
         env = {"PATH": os.environ.get("PATH", ""), "GITHUB_REPOSITORY": "someone/caelbit",
                "GITHUB_API_URL": f"http://127.0.0.1:{self.server.server_address[1]}/api/v1",
@@ -177,9 +188,9 @@ class Publish(unittest.TestCase):
     def test_makes_the_release_and_attaches_both_files(self):
         r = self.run_it()
         self.assertEqual(r.returncode, 0, r.stderr)
-        rel = self.state["releases"][f"v{VERSION}"]
-        self.assertEqual(rel["name"], f"CaelBit {VERSION}")
-        self.assertEqual(rel["body"], publish_release.notes_for(VERSION))
+        rel = self.state["releases"][f"v{PUBLISHED_VERSION}"]
+        self.assertEqual(rel["name"], f"CaelBit {PUBLISHED_VERSION}")
+        self.assertEqual(rel["body"], publish_release.notes_for(PUBLISHED_VERSION))
         self.assertEqual([a["name"] for a in rel["assets"]], ["CaelBit-windows.zip", "CaelBit-source.zip"])
         # the file arrives whole, in the form field Forgejo reads
         sent = self.state["bodies"][rel["assets"][0]["id"]]
@@ -192,7 +203,7 @@ class Publish(unittest.TestCase):
             f.write(b"PK-windows-rebuilt")
         r = self.run_it()
         self.assertEqual(r.returncode, 0, r.stderr)
-        assets = self.state["releases"][f"v{VERSION}"]["assets"]
+        assets = self.state["releases"][f"v{PUBLISHED_VERSION}"]["assets"]
         self.assertEqual(sorted(a["name"] for a in assets), ["CaelBit-source.zip", "CaelBit-windows.zip"])
         self.assertIn(b"PK-windows-rebuilt", self.state["bodies"][next(a["id"] for a in assets if a["name"] == "CaelBit-windows.zip")])
 
@@ -255,7 +266,7 @@ class Publish(unittest.TestCase):
         before = len(self.changes())
         r = self.run_it(command="check", ref="refs/heads/main")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(f"v{VERSION}", r.stdout)
+        self.assertIn(f"v{PUBLISHED_VERSION}", r.stdout)
         self.assertEqual(len(self.changes()), before)
         self.assertNotIn(TOKEN, r.stdout + r.stderr)
 

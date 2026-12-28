@@ -23,9 +23,9 @@ CHANGELOG = os.path.join(ROOT, "CHANGELOG.md")
 
 
 def notes_for(version, changelog=CHANGELOG):
-    """The text under "## <version>" in the changelog, or "" if there is no such section."""
+    """The text under "## <version>" (or Keep a Changelog "## [<version>] - date") in the changelog, or "" if absent."""
     text = open(changelog, encoding="utf-8").read()
-    m = re.search(rf"^## {re.escape(version)}[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
+    m = re.search(rf"^## \[?{re.escape(version)}\]?(?:[ \t]+-[ \t]+.*)?[ \t]*\n(.*?)(?=^## |\Z)", text, re.M | re.S)
     return m.group(1).strip() if m else ""
 
 
