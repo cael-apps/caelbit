@@ -4,9 +4,11 @@ All notable changes to CaelBit will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
-Release automation reads each `## <version>` section directly as the release notes. Until `0.15.0` the program was called Engram; older sections keep that name.
+Release automation reads each `## [version]` / `## <version>` section directly as the release notes. Until `0.15.0` the program was called Engram; older sections keep that name.
 
 ## [Unreleased]
+
+## [0.18.0] - 2026-12-27
 
 ### Added
 - **66-Locale Baseline (`cael-kit v0.7.0`):** Expanded built-in localization from 47 to **66 embedded locales** (**59 full base catalogs + 7 sparse regional deltas**, excluding `ru` and `he`), adding `bn`, `ur` (RTL), `fil`, `ms`, `ta`, `te`, `mr`, `gu`, `pa`, `sr`, `sl`, `lv`, `sq`, `ka`, `az`, `kk`, `is`, `eu`, and `gl`. Bumped app version to `0.18.0` and updated `cael-core` and `cael-ui` to `cael-kit v0.7.0` (including updated CLDR plural rules, `tl` → `fil` alias, and 128 drop-in file cap).
@@ -14,16 +16,10 @@ Release automation reads each `## <version>` section directly as the release not
 ### Fixed
 - **Release Tooling Keep-a-Changelog Headings (`scripts/ci/publish_release.py`, `scripts/ci/test_release_tools.py`):** Supported both plain `## X.Y.Z` and bracketed Keep-a-Changelog `## [X.Y.Z] - date` headings, and fell back to `## [Unreleased]` when testing an unreleased workspace version.
 - **Preferences Locale-Aware Sorting (`cael-kit v0.6.2`):** Sorted the **Preferences → Language** dropdown (`#pref-language-select`) alphabetically after `System default` via `Intl.Collator(activeLocale, { sensitivity: "base", numeric: true })`, synced `app/ui/chrome.js` from `cael-kit v0.6.2`, and updated `openSettings()` to default to the first alphabetically sorted category for the active locale instead of hardcoding `'appearance'`.
-
-### Changed
-- **UI Conformance Suite:** Updated `scripts/ci/check_locales.py`, `scripts/ci/cael_ui_conformance.py`, and `app/ui-test/run_ui_test.py` for 66 locales, `ur` RTL mirroring, and alphabetical Preferences category and language option ordering after live locale switches (`ar`, `ur`, `de-CH`).
-
-## 0.17.3
-
-### Fixed
 - **Command Palette Modal Focus Trap:** Filtered `tabindex="-1"` elements out of `focusablesIn` in `app/ui/app.js` (matching `cael-kit v0.6.1`), marked `#skip-link` inert while any modal is open, and set `tabindex="-1"` on `#palette-list` so `Tab` / `Shift+Tab` never escape the Command Palette dialog.
 
 ### Changed
+- **UI Conformance Suite:** Updated `scripts/ci/check_locales.py`, `scripts/ci/cael_ui_conformance.py`, and `app/ui-test/run_ui_test.py` for 66 locales, `ur` RTL mirroring, and alphabetical Preferences category and language option ordering after live locale switches (`ar`, `ur`, `de-CH`).
 - **Tier 2 UI Conformance & Linux Packaging Alignment:** Vendored the shared `scripts/ci/cael_ui_conformance.py` module into `app/ui-test/run_ui_test.py` and CI self-tests (covering full-DOM raw i18n/BiDi leak scans, all 9 CLDR plural locales, merged `de-CH` zero-`ß` checks, `forced-colors` / `prefers-reduced-motion`, 12-theme ordering, and `Tab`/`Shift+Tab` modal focus traps), added Linux `.deb` and `.rpm` packaging (`packaging/linux/caelbit.desktop`, `app/Cargo.toml`), and wired `CHANGELOG.md` release-notes extraction into `.github/workflows/release.yml`.
 
 ## 0.17.2
