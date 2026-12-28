@@ -993,6 +993,30 @@ mod tests {
         assert_eq!(set_language_sanitized(&state, "ar"), "ar");
         assert_eq!(state.settings_get().language, "ar");
     }
+
+    #[test]
+    fn validate_external_url_allows_safe_and_blocks_hostile() {
+        use super::validate_external_url;
+        assert_eq!(
+            validate_external_url("  https://github.com/cael-apps/caelbit  ").unwrap(),
+            "https://github.com/cael-apps/caelbit"
+        );
+        assert!(validate_external_url("mailto:user@example.com").is_ok());
+        for bad in [
+            "",
+            "javascript:alert(1)",
+            "file:///C:/Windows/win.ini",
+            "cmd.exe",
+            r"\\server\share\x",
+            "https://example.com/\nfoo",
+            "https://example.com/\u{202E}exe",
+        ] {
+            assert!(
+                validate_external_url(bad).is_err(),
+                "expected rejection for {bad:?}"
+            );
+        }
+    }
 }
 
 #[tauri::command(rename_all = "snake_case")]
@@ -1296,4 +1320,32 @@ pub async fn log_since(state: St<'_>, seq: u64) -> R<Vec<LogLine>> {
 pub async fn app_quit(app: AppHandle) -> R<()> {
     app.exit(0);
     Ok(())
+}
+
+pub(crate) fn validate_external_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("URL cannot be empty.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control()) || cael_core::util::contains_bidi_control(trimmed) {
+        return Err("URL contains disallowed control or BiDi characters.".to_string());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:"))
+    {
+        return Err("Only http://, https://, and mailto: links are allowed.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+#[tauri::command(rename_all = "snake_case")]
+pub async fn open_external_url(url: String) -> R<()> {
+    let clean = validate_external_url(&url)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        cael_core::windows_assoc::open_external_url(&clean)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }

@@ -8,6 +8,11 @@ Release automation reads each `## [version]` / `## <version>` section directly a
 
 ## [Unreleased]
 
+## [0.19.0] - 2026-12-28
+
+### Changed
+- **Standardized External Link Confirmation Dialog (Option A, `cael-kit v0.8.0`):** Updated About external links (**GitHub Repository**, **View Release on GitHub**, **MIT License**, **SIL OFL 1.1**) to show URL hover tooltips and open the uniform confirmation dialog with **Open in Browser** (validated backend `open_external_url` command), **Copy Link** (with confirmation toast), and **Cancel**. Synced `app/ui/chrome.js`, bumped `cael-core` and `cael-ui` to `cael-kit v0.8.0`, and bumped app version to `0.19.0`. Third-party table README links remain inert copy-only text.
+
 ## [0.18.0] - 2026-12-27
 
 ### Added

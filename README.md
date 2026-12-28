@@ -762,7 +762,7 @@ bash scripts/ci/release.sh build
 This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it.
 
 - **Zero telemetry:** CaelBit collects no analytics, usage metrics, crash reports, or personal data, and makes zero background or startup network requests.
-- **Opt-in update checks:** The **Check for Updates…** button inside the **About** modal runs only when you explicitly click it, queries GitHub Releases over HTTPS with a short timeout and strict 512 KB cap, validates release links, and never auto-opens a browser.
+- **User-authorized update & repository actions:** The **Check for Updates…** button inside the **About** modal runs only when you explicitly click it, queries GitHub Releases over HTTPS with a short timeout and strict 512 KB cap, and validates release links. External About links (**GitHub Repository**, **View Release on GitHub**, **MIT License**, **SIL OFL 1.1**) show hover URL tooltips and open a confirmation dialog offering **Open in Browser**, **Copy Link**, and **Cancel** (never auto-opening a browser).
 - **Local-only state:** All settings, game/table associations, and logs remain locally on your device. WebView profiles default to ephemeral/incognito sessions.
 - **Opt-in local MCP server:** When you explicitly switch on **Let Claude use CaelBit**, CaelBit listens only on loopback (`127.0.0.1`) and accepts only requests authenticated with your local bearer key.
 

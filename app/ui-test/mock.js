@@ -51,7 +51,7 @@
     ],
     customCss: '',
     ram: { app_bytes: 14 * 1024 * 1024, webview_bytes: 28 * 1024 * 1024, total_bytes: 42 * 1024 * 1024, webview_processes: 3 },
-    updateResult: { status: 'up_to_date', current_version: '0.18.0', latest_version: 'v0.18.0', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.18.0', message: 'You are up to date (v0.18.0).', retry_after_secs: 300 },
+    updateResult: { status: 'up_to_date', current_version: '0.19.0', latest_version: 'v0.19.0', release_url: 'https://github.com/cael-apps/caelbit/releases/tag/v0.19.0', message: 'You are up to date (v0.19.0).', retry_after_secs: 300 },
     pendingDrop: null,
     tableOpenFails: false,
     extBroken: false, // true: the Crimson Desert table also lists a script that can't be read
@@ -1317,6 +1317,9 @@
     check_for_updates: () => {
       M.calls.push({ cmd: 'check_for_updates' });
       return { ...M.updateResult };
+    },
+    open_external_url: ({ url }) => {
+      M.calls.push({ cmd: 'open_external_url', url });
     },
     drop_accept: ({ token }) => {
       M.calls.push({ cmd: 'drop_accept', token });

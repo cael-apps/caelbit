@@ -1303,6 +1303,7 @@ fn main() {
             commands::themes_export_current,
             commands::app_memory_usage,
             commands::check_for_updates,
+            commands::open_external_url,
             commands::drop_accept,
             commands::drop_discard,
             commands::window_on_top,

@@ -1044,6 +1044,37 @@
     }
   }
 
+  function copyDialogTextToClipboard(text, onOk, onErr) {
+    const fallback = () => {
+      try {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        const ok = document.execCommand("copy");
+        ta.remove();
+        if (ok) {
+          onOk?.();
+        } else {
+          onErr?.();
+        }
+      } catch (_err) {
+        onErr?.();
+      }
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      navigator.clipboard
+        .writeText(text)
+        .then(() => onOk?.())
+        .catch(() => fallback());
+    } else {
+      fallback();
+    }
+  }
+
   // --- App Dialog ---
   function closeAppDialog(choice) {
     const modal = document.getElementById("app-dialog-modal");
@@ -1054,6 +1085,16 @@
     activeAppDialogId = 0;
     activeAppDialogOnResponse = null;
     activeAppDialogSpec = null;
+
+    if (resolvedChoice === "copy" && spec && typeof spec.detail === "string" && spec.detail.length > 0) {
+      const copiedMsg = tr("common.dialog.external_link_copied", "Link copied to clipboard.");
+      const failedMsg = tr("common.dialog.external_link_copy_failed", "Could not copy link.");
+      copyDialogTextToClipboard(
+        spec.detail,
+        () => showToast(copiedMsg),
+        () => showToast(failedMsg),
+      );
+    }
 
     if (modal && !modal.classList.contains("hidden")) {
       modal.classList.add("hidden");
@@ -1781,7 +1822,7 @@
       const viewReleaseLabel = tr("common.about.view_release", "View Release on GitHub");
       statusBox.innerHTML = `
         <span>${escapeHtml(availMsg)}</span>
-        <div><button class="about-btn about-btn-primary" id="btn-open-release" type="button">${escapeHtml(viewReleaseLabel)}</button></div>
+        <div><button class="about-btn about-btn-primary" id="btn-open-release" type="button" title="${escapeHtml(relUrl)}">${escapeHtml(viewReleaseLabel)}</button></div>
       `;
       statusBox.querySelector("#btn-open-release")?.addEventListener("click", () => {
         if (aboutState && typeof aboutState.onOpenUrl === "function") {
@@ -1841,20 +1882,20 @@
       ? `<button class="about-btn about-btn-primary" id="btn-check-updates" type="button">${escapeHtml(updateLabel)}</button>`
       : "";
     const repoBtnHtml = repoUrl
-      ? `<button class="about-btn" id="btn-about-repo" type="button">${escapeHtml(repoLabel)}</button>`
+      ? `<button class="about-btn" id="btn-about-repo" type="button" title="${escapeHtml(repoUrl)}">${escapeHtml(repoLabel)}</button>`
       : "";
     const licenseBtnHtml =
       opts.showLicenseButton === true && licenseUrl
-        ? `<button class="about-btn" id="btn-about-license" type="button">${escapeHtml(licenseLabel)}</button>`
+        ? `<button class="about-btn" id="btn-about-license" type="button" title="${escapeHtml(licenseUrl)}">${escapeHtml(licenseLabel)}</button>`
         : "";
-    const oflLinkHtml = `<a class="about-license-link" id="link-about-ofl" href="${escapeHtml(OFFICIAL_OFL_LICENSE_URL)}">SIL OFL 1.1</a>`;
+    const oflLinkHtml = `<a class="about-license-link" id="link-about-ofl" href="${escapeHtml(OFFICIAL_OFL_LICENSE_URL)}" title="${escapeHtml(OFFICIAL_OFL_LICENSE_URL)}">SIL OFL 1.1</a>`;
     const fontsCreditTemplate = escapeHtml(
       tr("common.about.fonts_credit", "Fonts: Atkinson Hyperlegible ({license})"),
     ).replace("{license}", oflLinkHtml);
     const creditsHtml =
       typeof opts.credits === "string" && opts.credits.trim().length > 0
         ? escapeHtml(opts.credits)
-        : `<a class="about-license-link" id="link-about-license" href="${escapeHtml(licenseUrl)}">${escapeHtml(mitLabel)}</a> · ${fontsCreditTemplate}`;
+        : `<a class="about-license-link" id="link-about-license" href="${escapeHtml(licenseUrl)}" title="${escapeHtml(licenseUrl)}">${escapeHtml(mitLabel)}</a> · ${fontsCreditTemplate}`;
 
     modal.classList.add("cael-modal-backdrop");
     modal.setAttribute("role", "dialog");

@@ -477,17 +477,61 @@
 
   const showErrorDialog = (title, message, detail = null) => showDialog({ level: 'error', title, message, detail });
 
-  function confirmExternalLink(url, label = 'External Link') {
+  function confirmExternalLink(url, _label = 'External Link') {
     const clean = String(url || '').trim();
-    if (!/^https:\/\//i.test(clean)) return;
-    showDialog({
+    if (!/^(https?:\/\/|mailto:)/i.test(clean)) return;
+    const title = tStr('common.dialog.external_link_title', null, 'Open External Link');
+    const copyFallback = () => {
+      const ta = h('textarea', { value: clean });
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.append(ta);
+      ta.select();
+      try {
+        const ok = document.execCommand('copy');
+        toast(
+          ok
+            ? tStr('common.dialog.external_link_copied', null, 'Link copied to clipboard.')
+            : tStr('common.dialog.external_link_copy_failed', null, 'Could not copy link.'),
+          ok ? 'ok' : 'err',
+          2000,
+        );
+      } catch {
+        toast(tStr('common.dialog.external_link_copy_failed', null, 'Could not copy link.'), 'err', 2000);
+      } finally {
+        ta.remove();
+      }
+    };
+    openModal({
+      title,
       level: 'info',
-      title: tStr('caelbit.dialog.external_link_title', null, 'External Link'),
-      message: tStr('caelbit.dialog.external_link_msg', { label: neutralizeBidi(label) }, `CaelBit does not launch web browsers automatically. Copy the ${neutralizeBidi(label)} URL to open it in your browser:`),
-      detail: clean,
+      body: [
+        h('p', { text: tStr('common.dialog.external_link_message', null, 'Open this external link in your default application?') }),
+        h('pre', { class: 'modal-detail mono', dir: 'ltr', text: neutralizeBidi(clean) }),
+      ],
       buttons: [
+        {
+          label: tStr('common.dialog.external_link_open', null, 'Open in Browser'),
+          kind: 'primary',
+          onClick: () => {
+            invoke('open_external_url', { url: clean }).catch(err => showErrorDialog(title, errText(err)));
+          },
+        },
+        {
+          label: tStr('common.dialog.external_link_copy', null, 'Copy Link'),
+          onClick: () => {
+            if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+              navigator.clipboard
+                .writeText(clean)
+                .then(() => toast(tStr('common.dialog.external_link_copied', null, 'Link copied to clipboard.'), 'ok', 2000))
+                .catch(copyFallback);
+            } else {
+              copyFallback();
+            }
+          },
+        },
         { label: tStr('common.dialog.cancel', null, 'Cancel') },
-        { label: tStr('caelbit.dialog.copy_address', null, 'Copy Address'), kind: 'primary', onClick: () => { copyText(clean, label); } },
       ],
     });
   }
@@ -4875,17 +4919,17 @@
 
     const checkBtn = h('button', { id: 'btn-check-updates', type: 'button', class: 'btn primary', text: tStr('common.about.check_updates', null, 'Check for Updates…') });
     const repoLabel = tStr('common.about.github_repo', null, 'GitHub Repository');
-    const repoBtn = h('button', { id: 'btn-about-repo', type: 'button', class: 'btn', text: repoLabel });
+    const repoBtn = h('button', { id: 'btn-about-repo', type: 'button', class: 'btn', title: repoUrl, text: repoLabel });
     repoBtn.addEventListener('click', () => confirmExternalLink(repoUrl, repoLabel));
 
     const mitLabel = tStr('common.about.mit_license', null, 'MIT License');
-    const mitLink = h('a', { id: 'link-about-license', class: 'about-license-link', href: mitUrl, text: mitLabel });
+    const mitLink = h('a', { id: 'link-about-license', class: 'about-license-link', href: mitUrl, title: mitUrl, text: mitLabel });
     mitLink.addEventListener('click', e => {
       e.preventDefault();
       confirmExternalLink(mitUrl, mitLabel);
     });
     const oflUrl = 'https://openfontlicense.org/';
-    const oflLink = h('a', { id: 'link-about-ofl', class: 'about-license-link', href: oflUrl, text: 'SIL OFL 1.1' });
+    const oflLink = h('a', { id: 'link-about-ofl', class: 'about-license-link', href: oflUrl, title: oflUrl, text: 'SIL OFL 1.1' });
     oflLink.addEventListener('click', e => {
       e.preventDefault();
       confirmExternalLink(oflUrl, 'SIL OFL 1.1');
@@ -4901,7 +4945,7 @@
       updateStatus,
       updateMsg,
       viewReleaseBtn,
-      setReleaseUrl: u => { lastReleaseUrl = u; },
+      setReleaseUrl: u => { lastReleaseUrl = u; viewReleaseBtn.title = u || ''; },
     };
 
     const runUpdateCheck = async () => {
@@ -4949,7 +4993,7 @@
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.18.0' }))),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.19.0' }))),
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,
