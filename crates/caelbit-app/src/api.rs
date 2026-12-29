@@ -6,7 +6,7 @@
 use crate::state::{
     fingerprint, leads_elsewhere, sanitize_color_theme, unreadable, AppState, AttachInfo,
     ColumnSettings, ExtOnOpen, ExtSlot, JobOut, RememberedTables, ScriptSource, TableState,
-    ThemeMode, WindowGeometry, WriteOut,
+    ThemeMode, WindowGeometry, WriteOut, ZOOM_PERCENT,
 };
 use caelbit_core::address::{self, HexNum};
 use caelbit_core::ct;
@@ -363,6 +363,8 @@ pub struct SettingsOut {
     pub ui_font: String,
     /// Monospace font preference ("default", "system", or sanitized font family name)
     pub mono_font: String,
+    /// UI zoom percentage for `#main` (`50`–`250`, default `100`)
+    pub zoom_percent: u16,
 }
 
 const POINTER_FILE_KIND: &str = "caelbit-pointers";
@@ -2135,7 +2137,16 @@ impl AppState {
             language: cael_core::i18n::sanitize_config_language(&s.language),
             ui_font: cael_core::fonts::sanitize_font_pref(&s.ui_font),
             mono_font: cael_core::fonts::sanitize_font_pref(&s.mono_font),
+            zoom_percent: s.zoom_percent(),
         }
+    }
+
+    /// Update the persisted UI zoom percentage (clamped to `50..=250`) and return the clamped value.
+    pub fn settings_set_zoom(&self, zoom_percent: u16) -> u16 {
+        let clamped = zoom_percent.clamp(ZOOM_PERCENT.0, ZOOM_PERCENT.1);
+        self.settings.lock().unwrap().zoom_percent = clamped;
+        self.save_settings();
+        clamped
     }
 
     /// Update the display language preference (`None` leaves the current value unchanged) and
@@ -3040,6 +3051,18 @@ mod tests {
         assert_eq!(system.mono_font, "system");
         assert_eq!(system.accent_light, "default");
         assert_eq!(system.accent_dark, "default");
+    }
+
+    #[test]
+    fn settings_set_zoom_clamps_and_updates_settings_get() {
+        let state = AppState::new();
+        assert_eq!(state.settings_get().zoom_percent, 100);
+        assert_eq!(state.settings_set_zoom(0), 50);
+        assert_eq!(state.settings_get().zoom_percent, 50);
+        assert_eq!(state.settings_set_zoom(130), 130);
+        assert_eq!(state.settings_get().zoom_percent, 130);
+        assert_eq!(state.settings_set_zoom(9999), 250);
+        assert_eq!(state.settings_get().zoom_percent, 250);
     }
 
     #[test]

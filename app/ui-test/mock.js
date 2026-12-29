@@ -27,7 +27,7 @@
     ptrDirty: false,
     // table_extensions: for each table (by its name and program), what was last chosen for each
     // of its extensions, by the file the table lists it under: { on, text }
-    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', ui_font: 'default', mono_font: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false, language: 'system' },
+    settings: { ask_attach_on_open: true, ask_open_on_attach: true, tables: {}, freeze_ms: 100, refresh_ms: 300, extensions_on_open: 'ask', columns: null, on_top: localStorage.getItem('caelbit-mock-settings-on-top') === 'true', table_extensions: [], theme_mode: 'system', color_theme: 'default', ui_font: 'default', mono_font: 'default', boost_contrast: false, backdrop_blur: false, gpu_acceleration: false, show_ram_metrics: false, language: 'system', zoom_percent: 100 },
     systemLocale: 'en-US',
     i18nStrings: null,
     i18nWarnings: [],
@@ -987,6 +987,7 @@
       boost_contrast: !!M.settings.boost_contrast,
       backdrop_blur: !!M.settings.backdrop_blur,
       language: sanitizeConfigLanguage(M.settings.language),
+      zoom_percent: M.settings.zoom_percent || 100,
     }),
     i18n_get: () => {
       M.calls.push({ cmd: 'i18n_get' });
@@ -1309,6 +1310,13 @@
       M.calls.push({ cmd: 'settings_set_performance', gpu_acceleration: !!gpu_acceleration, show_ram_metrics: !!show_ram_metrics });
       M.settings.gpu_acceleration = !!gpu_acceleration;
       M.settings.show_ram_metrics = !!show_ram_metrics;
+    },
+    settings_set_zoom: ({ zoom_percent }) => {
+      const n = Number(zoom_percent);
+      const clamped = Number.isFinite(n) && n > 0 ? Math.max(50, Math.min(250, Math.round(n))) : 100;
+      M.settings.zoom_percent = clamped;
+      M.calls.push({ cmd: 'settings_set_zoom', zoom_percent: clamped });
+      return clamped;
     },
     app_memory_usage: () => {
       M.calls.push({ cmd: 'app_memory_usage' });

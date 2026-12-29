@@ -7,7 +7,7 @@ members = ["crates/caelbit-core", "crates/caelbit-app", "crates/caelbit-mcp", "a
 default-members = ["crates/caelbit-core", "crates/caelbit-app", "crates/caelbit-mcp"]
 
 [workspace.package]
-version = "0.20.0"
+version = "0.21.0"
 edition = "2021"
 license = "MIT"
 

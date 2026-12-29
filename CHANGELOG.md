@@ -8,6 +8,13 @@ Release automation reads each `## [version]` / `## <version>` section directly a
 
 ## [Unreleased]
 
+### Added
+- **Persisted UI Zoom Controls (`50%`–`250%`):** Added toolbar zoom controls (`#btn-zoom-out`, `#btn-zoom-reset`, `#btn-zoom-in`), **View** menu items (**Zoom In** `Ctrl+=`, **Zoom Out** `Ctrl+-`, **Reset Zoom** `Ctrl+0`), and capture/keyboard shortcuts scaling `#main` via `--zoom-scale` while keeping `#toolbar`, `#status-bar`, and `getBoundingClientRect()` coordinates unscaled. Persisted `zoom_percent` leniently in `settings.json` via `settings_set_zoom`.
+- **Automated `cael-kit` Dependency Sync Workflow:** Added `.github/workflows/sync-cael-kit.yml` delegating `repository_dispatch` (`cael-kit-release`) and manual `workflow_dispatch` syncs to `cael-apps/.github`.
+
+### Changed
+- **`cael-kit v0.10.0` UI Sync:** Bumped `cael-core` and `cael-ui` to `cael-kit v0.10.0`, synced `app/ui/{base-tokens.css,chrome.css,chrome.js,i18n.js}` (centered `84px` `#btn-theme`, tabular `#btn-zoom-reset`) and `scripts/ci/cael_ui_conformance.py`, and bumped app version to `0.21.0`.
+
 ## [0.20.0] - 2026-12-28
 
 ### Added

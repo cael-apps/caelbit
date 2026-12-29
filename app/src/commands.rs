@@ -546,6 +546,11 @@ pub async fn settings_set_performance(
 }
 
 #[tauri::command(rename_all = "snake_case")]
+pub async fn settings_set_zoom(state: St<'_>, zoom_percent: u16) -> R<u16> {
+    Ok(state.settings_set_zoom(zoom_percent))
+}
+
+#[tauri::command(rename_all = "snake_case")]
 pub async fn themes_list() -> R<ThemesOut> {
     tauri::async_runtime::spawn_blocking(crate::themes::list_themes)
         .await

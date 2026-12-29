@@ -133,6 +133,18 @@ body.toolbar-hidden #toolbar {
   border-radius: 0;
 }
 
+#btn-zoom-reset {
+  min-width: 44px;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+#btn-theme {
+  min-width: 84px;
+  padding: 0 8px;
+  justify-content: center;
+}
+
 .mode-group {
   display: inline-flex;
   align-items: center;

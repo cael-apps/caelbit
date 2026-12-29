@@ -5037,6 +5037,12 @@ try:
         expect(page.locator(".modal")).to_have_count(0)
 
         step("tier 2 conformance: shared cael_ui_conformance assertions")
+        conf.assert_standard_toolbar(
+            page,
+            expect_standard_actions=False,
+            expect_zoom=True,
+            expect_save_absent=True,
+        )
         conf.assert_atkinson_fonts_loaded(
             page,
             ui_selector="#toolbar",

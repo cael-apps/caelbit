@@ -1298,6 +1298,7 @@ fn main() {
             commands::settings_set,
             commands::settings_set_speeds,
             commands::settings_set_performance,
+            commands::settings_set_zoom,
             commands::settings_set_extensions_on_open,
             commands::settings_set_columns,
             commands::settings_set_appearance,

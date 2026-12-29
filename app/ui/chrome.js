@@ -3468,6 +3468,12 @@
     return btn;
   }
 
+  const STANDARD_TOOLBAR_SLOTS = [
+    { key: "reload", defaultIcon: "reload", defaultLabel: "Reload" },
+    { key: "sidebar", defaultIcon: "toc", defaultLabel: "Toggle Sidebar" },
+    { key: "find", defaultIcon: "search", defaultLabel: "Find" },
+  ];
+
   function renderStandardToolbar(toolbarEl, opts = {}) {
     if (!toolbarEl) return;
     const focusedId =
@@ -3476,9 +3482,18 @@
         : null;
 
     const menus = Array.isArray(opts.menus) ? opts.menus : [];
+    const hasExternalMenuState = Object.hasOwn(opts, "activeMenuKind");
+    const currentMenuKind = hasExternalMenuState
+      ? opts.activeMenuKind || null
+      : activeMenuPopover?.kind || null;
     const quickActions = Array.isArray(opts.quickActions) ? opts.quickActions : [];
+    const usesStructured =
+      Boolean(opts.standardActions && typeof opts.standardActions === "object") ||
+      Array.isArray(opts.secondaryActions);
     const rightControls = Array.isArray(opts.rightControls) ? opts.rightControls : [];
     const onOpenMenu = typeof opts.onOpenMenu === "function" ? opts.onOpenMenu : null;
+    const onToggleMenu = typeof opts.onToggleMenu === "function" ? opts.onToggleMenu : null;
+    const onCloseMenu = typeof opts.onCloseMenu === "function" ? opts.onCloseMenu : null;
 
     popoverMenuCycle = menus.map((m) => ({
       kind: String(m.kind || `menu_${m.id}`),
@@ -3492,7 +3507,7 @@
     menus.forEach((m) => {
       const kind = String(m.kind || `menu_${m.id}`);
       const anchorId = String(m.anchorId || `btn-menu-${m.id}`);
-      const isOpen = activeMenuPopover?.kind === kind;
+      const isOpen = currentMenuKind === kind;
       const btn = createToolbarButton({
         id: anchorId,
         extraClass: "tb-menu-btn",
@@ -3503,7 +3518,9 @@
         active: isOpen,
         onClick: (e) => {
           e.stopPropagation();
-          if (activeMenuPopover?.kind === kind) {
+          if (onToggleMenu) {
+            onToggleMenu(kind, anchorId);
+          } else if (activeMenuPopover?.kind === kind) {
             closeMenuPopover(false);
           } else if (onOpenMenu) {
             onOpenMenu(kind, anchorId, true);
@@ -3511,7 +3528,7 @@
         },
       });
       btn.addEventListener("mouseenter", () => {
-        if (activeMenuPopover && activeMenuPopover.kind !== kind && onOpenMenu) {
+        if (currentMenuKind && currentMenuKind !== kind && onOpenMenu) {
           onOpenMenu(kind, anchorId, false);
         }
       });
@@ -3528,6 +3545,7 @@
           ariaHasPopup: "dialog",
           onClick: () => {
             closeMenuPopover(false);
+            if (onCloseMenu) onCloseMenu();
             opts.onCommands();
           },
         }),
@@ -3543,13 +3561,62 @@
           ariaHasPopup: "dialog",
           onClick: () => {
             closeMenuPopover(false);
+            if (onCloseMenu) onCloseMenu();
             opts.onAbout();
           },
         }),
       );
     }
 
-    if (quickActions.length > 0) {
+    if (usesStructured) {
+      const stdMap =
+        opts.standardActions && typeof opts.standardActions === "object"
+          ? opts.standardActions
+          : {};
+      const standardButtons = [];
+      STANDARD_TOOLBAR_SLOTS.forEach((slot) => {
+        const spec = stdMap[slot.key];
+        if (!spec || typeof spec !== "object") return;
+        const btn = createToolbarButton({
+          ...spec,
+          icon: spec.icon || slot.defaultIcon,
+          label: undefined,
+          ariaLabel: spec.ariaLabel || spec.title || slot.defaultLabel,
+        });
+        btn.dataset.caelSlot = slot.key;
+        standardButtons.push(btn);
+      });
+      if (standardButtons.length > 0) {
+        const sep = document.createElement("span");
+        sep.className = "tb-sep";
+        sep.setAttribute("aria-hidden", "true");
+        leftGroup.appendChild(sep);
+        standardButtons.forEach((btn) => {
+          leftGroup.appendChild(btn);
+        });
+      }
+
+      const secondarySpecs = Array.isArray(opts.secondaryActions) ? opts.secondaryActions : [];
+      const secondaryButtons = [];
+      secondarySpecs.forEach((spec) => {
+        if (!spec || typeof spec !== "object") return;
+        const btn = createToolbarButton({
+          ...spec,
+          label: spec.allowLabel === true ? spec.label : undefined,
+        });
+        btn.dataset.caelSlot = "secondary";
+        secondaryButtons.push(btn);
+      });
+      if (secondaryButtons.length > 0) {
+        const sep = document.createElement("span");
+        sep.className = "tb-sep";
+        sep.setAttribute("aria-hidden", "true");
+        leftGroup.appendChild(sep);
+        secondaryButtons.forEach((btn) => {
+          leftGroup.appendChild(btn);
+        });
+      }
+    } else if (quickActions.length > 0) {
       const sep = document.createElement("span");
       sep.className = "tb-sep";
       sep.setAttribute("aria-hidden", "true");
@@ -3652,7 +3719,7 @@
     toolbarEl.appendChild(leftGroup);
     toolbarEl.appendChild(rightGroup);
 
-    if (focusedId && !activeMenuPopover) {
+    if (focusedId && !activeMenuPopover && !currentMenuKind) {
       const target = document.getElementById(focusedId);
       if (target && !target.disabled && typeof target.focus === "function") {
         target.focus({ preventScroll: true });

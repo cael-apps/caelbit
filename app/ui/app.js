@@ -261,6 +261,7 @@
     customCss: '',
     gpuAcceleration: false,
     showRamMetrics: false,
+    zoomPercent: 100,
     mem: {
       anchor: null, // the address that was opened (offset 0)
       anchorLen: 4, // how many bytes the opened value takes (underlined)
@@ -5029,7 +5030,7 @@
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.20.0' }))),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.21.0' }))),
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,
@@ -6750,6 +6751,44 @@
     window.CaelUI?.spinIconButton($('#btn-entry-refresh'));
   }
 
+  function clampZoom(pct) {
+    const n = Number(pct);
+    if (!Number.isFinite(n) || n <= 0) return 100;
+    return Math.max(50, Math.min(250, Math.round(n)));
+  }
+
+  function applyZoom(pct) {
+    S.zoomPercent = clampZoom(pct);
+    document.documentElement.style.setProperty('--zoom-scale', String(S.zoomPercent / 100));
+    const btn = $('#btn-zoom-reset');
+    if (btn) {
+      btn.textContent = `${S.zoomPercent}%`;
+      btn.setAttribute(
+        'aria-label',
+        tStr('common.toolbar.zoom_reset_aria', { percent: S.zoomPercent }, `Reset zoom, ${S.zoomPercent}%`),
+      );
+    }
+    return S.zoomPercent;
+  }
+
+  function setZoomPercent(pct) {
+    const prevFocus = document.activeElement && /^btn-zoom-(in|out|reset)$/.test(document.activeElement.id)
+      ? document.activeElement.id
+      : '';
+    const next = applyZoom(pct);
+    renderToolbar();
+    if (prevFocus) {
+      const btn = $(`#${prevFocus}`);
+      if (btn) btn.focus();
+    }
+    invoke('settings_set_zoom', { zoom_percent: next }).catch(() => {});
+    return next;
+  }
+
+  function stepZoom(delta) {
+    return setZoomPercent(S.zoomPercent + delta);
+  }
+
   function openToolbarMenu(kind, anchorId, focusFirst = true) {
     if (!window.CaelUI) return;
     if (kind === 'file') {
@@ -6821,6 +6860,10 @@
           { id: 'menu-view-theme-light', label: themeLabel('light'), role: 'menuitemradio', checked: mode === 'light', onClick: () => applyAndSaveThemeMode('light') },
           { id: 'menu-view-theme-dark', label: themeLabel('dark'), role: 'menuitemradio', checked: mode === 'dark', onClick: () => applyAndSaveThemeMode('dark') },
           { type: 'divider' },
+          { id: 'menu-view-zoom-in', label: tStr('common.toolbar.zoom_in_aria', null, 'Zoom in'), shortcut: 'Ctrl+=', shortcutAria: 'Control+=', onClick: () => stepZoom(10) },
+          { id: 'menu-view-zoom-out', label: tStr('common.toolbar.zoom_out_aria', null, 'Zoom out'), shortcut: 'Ctrl+-', shortcutAria: 'Control+-', onClick: () => stepZoom(-10) },
+          { id: 'menu-view-zoom-reset', label: tStr('common.toolbar.zoom_reset_title', null, 'Reset Zoom (Ctrl+0)').replace(/\s*\([^)]*\)\s*$/, ''), shortcut: 'Ctrl+0', shortcutAria: 'Control+0', onClick: () => setZoomPercent(100) },
+          { type: 'divider' },
           { id: 'menu-view-pin', label: tStr('caelbit.menu.always_on_top', null, 'Always on Top'), role: 'menuitemcheckbox', checked: S.onTop, shortcut: 'Ctrl+Shift+P', shortcutAria: 'Control+Shift+P', onClick: toggleOnTop },
           { id: 'menu-view-fullscreen', label: tStr('caelbit.menu.toggle_fullscreen', null, 'Toggle Fullscreen'), shortcut: 'F11', shortcutAria: 'F11', onClick: toggleFullscreen },
         ],
@@ -6874,6 +6917,12 @@
       onAbout: () => openAbout(false),
       quickActions: [],
       rightControls: [tableInfoBtn, tableReadmeBtn, sep],
+      zoom: {
+        percent: S.zoomPercent,
+        onOut: () => stepZoom(-10),
+        onReset: () => setZoomPercent(100),
+        onIn: () => stepZoom(10),
+      },
       theme: {
         mode: S.appearance.theme_mode || 'system',
         onCycle: () => cycleThemeMode(),
@@ -7050,6 +7099,15 @@
     // keep WebView browser shortcuts (reload, print, view-source) from interfering; leave Ctrl+F unblocked
     document.addEventListener('keydown', e => {
       const k = e.key.toLowerCase();
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && (k === '+' || k === '=' || k === '-' || k === '0')) {
+        e.preventDefault();
+        if (!S.modalOpen) {
+          if (k === '0') setZoomPercent(100);
+          else if (k === '-') stepZoom(-10);
+          else stepZoom(10);
+        }
+        return;
+      }
       if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && ['r', 'j', 'u'].includes(k)) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && k === 'p')) e.preventDefault();
       else if ((e.ctrlKey || e.metaKey) && k === 'g' && S.tab !== 'mem') e.preventDefault();
     }, true);
@@ -7251,6 +7309,7 @@
         window.CaelUI?.syncUserFontFaces(cachedUserFonts.faces, { urlPrefix: userFontOrigin() });
       }
     } catch { /* ignore when unavailable */ }
+    applyZoom(settings.zoom_percent);
     try {
       const sync = await invoke('window_sync_theme');
       applyAppearance(sync);

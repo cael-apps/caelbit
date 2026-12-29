@@ -811,6 +811,23 @@ fn lenient_accent_pref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String,
     }
 }
 
+/// Allowed UI zoom range as whole percentages (50%–250%).
+pub const ZOOM_PERCENT: (u16, u16) = (50, 250);
+
+fn default_zoom_percent() -> u16 {
+    100
+}
+
+fn lenient_zoom_percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u16, D::Error> {
+    let any: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    match any.as_u64() {
+        Some(v) if (1..=u16::MAX as u64).contains(&v) => {
+            Ok((v as u16).clamp(ZOOM_PERCENT.0, ZOOM_PERCENT.1))
+        }
+        _ => Ok(default_zoom_percent()),
+    }
+}
+
 /// Synchronized window appearance state returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AppearanceSyncOut {
@@ -905,6 +922,12 @@ pub struct Settings {
     /// Monospace font preference ("default", "system", or sanitized font family name).
     #[serde(default = "default_font_pref", deserialize_with = "lenient_font_pref")]
     pub mono_font: String,
+    /// UI zoom percentage for `#main` (clamped to [`ZOOM_PERCENT`], default 100).
+    #[serde(
+        default = "default_zoom_percent",
+        deserialize_with = "lenient_zoom_percent"
+    )]
+    pub zoom_percent: u16,
     /// Last restored window geometry in physical pixels (omitted from frontend state payload).
     #[serde(default, deserialize_with = "lenient")]
     pub window_geometry: Option<WindowGeometry>,
@@ -928,6 +951,9 @@ impl Settings {
     }
     pub fn refresh_ms(&self) -> u32 {
         self.refresh_ms.clamp(REFRESH_MS.0, REFRESH_MS.1)
+    }
+    pub fn zoom_percent(&self) -> u16 {
+        self.zoom_percent.clamp(ZOOM_PERCENT.0, ZOOM_PERCENT.1)
     }
 }
 
@@ -955,6 +981,7 @@ impl Default for Settings {
             language: default_language(),
             ui_font: default_font_pref(),
             mono_font: default_font_pref(),
+            zoom_percent: default_zoom_percent(),
             window_geometry: None,
         }
     }
@@ -2202,6 +2229,38 @@ mod tests {
         let def = Settings::default();
         assert_eq!(def.accent_light, "default");
         assert_eq!(def.accent_dark, "default");
+    }
+
+    #[test]
+    fn settings_zoom_percent_clamps_and_rejects_hostile_values() {
+        let cases = [
+            (r#"{}"#, 100),
+            (r#"{"zoom_percent": 0}"#, 100),
+            (r#"{"zoom_percent": 10}"#, 50),
+            (r#"{"zoom_percent": 50}"#, 50),
+            (r#"{"zoom_percent": 125}"#, 125),
+            (r#"{"zoom_percent": 250}"#, 250),
+            (r#"{"zoom_percent": 9999}"#, 250),
+            (r#"{"zoom_percent": 99999}"#, 100),
+            (r#"{"zoom_percent": -5}"#, 100),
+            (r#"{"zoom_percent": 125.5}"#, 100),
+            (r#"{"zoom_percent": "150"}"#, 100),
+            (r#"{"zoom_percent": null}"#, 100),
+            (r#"{"zoom_percent": [150]}"#, 100),
+        ];
+        for (json, expected) in cases {
+            let parsed: Settings = serde_json::from_str(json).unwrap();
+            assert_eq!(parsed.zoom_percent, expected, "input: {json}");
+            assert_eq!(parsed.zoom_percent(), expected, "clamped input: {json}");
+        }
+        assert_eq!(Settings::default().zoom_percent(), 100);
+        let mut s = Settings {
+            zoom_percent: 0,
+            ..Default::default()
+        };
+        assert_eq!(s.zoom_percent(), 50);
+        s.zoom_percent = 999;
+        assert_eq!(s.zoom_percent(), 250);
     }
 
     #[test]
