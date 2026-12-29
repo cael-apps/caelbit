@@ -32,25 +32,25 @@ jobs:
             artifact: caelbit-windows-arm64.zip
     runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup MSVC environment
-        uses: TheMrMilchmann/setup-msvc-dev@v4
+        uses: TheMrMilchmann/setup-msvc-dev@b01428496a7be6ea8716337c299ffccc9fadc0c8 # v4
         with:
           arch: ${{ matrix.name }}
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Setup Node.js for mcpb
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
 
       - name: Cargo cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: windows-${{ matrix.target }}
 
@@ -175,12 +175,12 @@ jobs:
           Write-Host "SHA256 (${{ matrix.artifact }}): $hash"
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/${{ matrix.artifact }}
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-${{ matrix.name }}
           path: dist/*
@@ -201,7 +201,7 @@ jobs:
     runs-on: ${{ matrix.runner }}
     container: debian:bookworm
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Install build, GTK, and WebKitGTK dependencies
         run: |
@@ -213,19 +213,19 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
       - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: ${{ matrix.target }}
 
       - name: Install Linux packaging tools (x64)
         if: matrix.name == 'x64'
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-deb,cargo-generate-rpm
 
       - name: Install Linux packaging tools (arm64)
         if: matrix.name == 'arm64'
-        uses: taiki-e/install-action@v2
+        uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd # v2
         with:
           tool: cargo-generate-rpm,cargo-binstall
 
@@ -234,12 +234,12 @@ jobs:
         run: cargo binstall --no-confirm cargo-deb
 
       - name: Setup Node.js for mcpb
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "22"
 
       - name: Cargo cache
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: bookworm-${{ matrix.target }}
 
@@ -329,22 +329,22 @@ jobs:
           )
 
       - name: Attest build provenance (.tar.gz)
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/${{ matrix.artifact }}
 
       - name: Attest build provenance (.deb)
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/caelbit-linux-${{ matrix.name }}.deb
 
       - name: Attest build provenance (.rpm)
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4
         with:
           subject-path: dist/caelbit-linux-${{ matrix.name }}.rpm
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: dist-linux-${{ matrix.name }}
           path: dist/*
@@ -353,7 +353,7 @@ jobs:
     needs: [build-windows, build-linux]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Extract release notes from CHANGELOG.md
         env:
@@ -370,13 +370,13 @@ jobs:
           PY
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           path: dist
           merge-multiple: true
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
           name: CaelBit ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag }}
@@ -400,3 +400,49 @@ jobs:
             dist/caelbit-linux-arm64.deb.sha256
             dist/caelbit-linux-arm64.rpm
             dist/caelbit-linux-arm64.rpm.sha256
+
+  notify-org-profile:
+    needs: [release]
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check GitHub App secrets
+        id: check-creds
+        env:
+          APP_CLIENT_ID: ${{ secrets.CAEL_KIT_SYNC_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.CAEL_KIT_SYNC_APP_PRIVATE_KEY }}
+        run: |
+          if [ -n "$APP_CLIENT_ID" ] && [ -n "$APP_PRIVATE_KEY" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CAEL_KIT_SYNC_APP_CLIENT_ID / CAEL_KIT_SYNC_APP_PRIVATE_KEY not configured; skipping org profile update dispatch."
+          fi
+
+      - name: Create GitHub App token scoped to .github
+        id: app-token
+        if: steps.check-creds.outputs.configured == 'true'
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.CAEL_KIT_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.CAEL_KIT_SYNC_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: .github
+          permission-contents: write
+
+      - name: Dispatch app-release to org .github repo
+        if: steps.check-creds.outputs.configured == 'true'
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          ORG_NAME: ${{ github.repository_owner }}
+          REPO_NAME: ${{ github.event.repository.name }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          curl -fsSL -X POST \
+            -H "Authorization: Bearer ${APP_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "https://api.github.com/repos/${ORG_NAME}/.github/dispatches" \
+            -d "$(jq -n --arg repo "$REPO_NAME" --arg tag "$TAG_NAME" '{event_type: "app-release", client_payload: {repo: $repo, tag: $tag}}')"

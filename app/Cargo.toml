@@ -14,7 +14,6 @@ flate2 = { version = "1", default-features = false, features = ["rust_backend"] 
 
 [dependencies]
 cael-core = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.10.0" }
-cael-ui = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.10.0" }
 caelbit-core = { path = "../crates/caelbit-core" }
 caelbit-app = { path = "../crates/caelbit-app" }
 caelbit-mcp = { path = "../crates/caelbit-mcp" }
@@ -38,6 +37,9 @@ windows = { version = "0.62", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 webview2-com = "0.39"
+
+[dev-dependencies]
+cael-ui = { git = "https://github.com/cael-apps/cael-kit", tag = "v0.10.0" }
 
 [package.metadata.deb]
 maintainer = "vrabant <3385399+vrabant@users.noreply.github.com>"
