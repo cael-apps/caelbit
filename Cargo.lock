@@ -225,26 +225,10 @@ dependencies = [
 
 [[package]]
 name = "cael-core"
-version = "0.7.0"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.7.0#a785c04d7501c9c9994bfc4f7ac8cddc4e7c4edd"
+version = "0.9.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.9.0#b8361fdf9694e4134a3217dd2a1098ef17208f8d"
 dependencies = [
- "cael-i18n 0.7.0",
- "dirs",
- "flate2",
- "getrandom 0.4.4",
- "notify",
- "percent-encoding",
- "serde",
- "serde_json",
- "windows",
-]
-
-[[package]]
-name = "cael-core"
-version = "0.8.0"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.8.0#dae411db41d1a4cc390f6845f6e0e8072b63fe9a"
-dependencies = [
- "cael-i18n 0.8.0",
+ "cael-i18n",
  "dirs",
  "flate2",
  "getrandom 0.4.4",
@@ -257,18 +241,8 @@ dependencies = [
 
 [[package]]
 name = "cael-i18n"
-version = "0.7.0"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.7.0#a785c04d7501c9c9994bfc4f7ac8cddc4e7c4edd"
-dependencies = [
- "flate2",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "cael-i18n"
-version = "0.8.0"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.8.0#dae411db41d1a4cc390f6845f6e0e8072b63fe9a"
+version = "0.9.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.9.0#b8361fdf9694e4134a3217dd2a1098ef17208f8d"
 dependencies = [
  "flate2",
  "serde",
@@ -277,15 +251,15 @@ dependencies = [
 
 [[package]]
 name = "cael-ui"
-version = "0.8.0"
-source = "git+https://github.com/cael-apps/cael-kit?tag=v0.8.0#dae411db41d1a4cc390f6845f6e0e8072b63fe9a"
+version = "0.9.0"
+source = "git+https://github.com/cael-apps/cael-kit?tag=v0.9.0#b8361fdf9694e4134a3217dd2a1098ef17208f8d"
 
 [[package]]
 name = "caelbit"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "anyhow",
- "cael-core 0.8.0",
+ "cael-core",
  "cael-ui",
  "caelbit-app",
  "caelbit-core",
@@ -303,10 +277,10 @@ dependencies = [
 
 [[package]]
 name = "caelbit-app"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "anyhow",
- "cael-core 0.7.0",
+ "cael-core",
  "caelbit-core",
  "serde",
  "serde_json",
@@ -316,7 +290,7 @@ dependencies = [
 
 [[package]]
 name = "caelbit-core"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "anyhow",
  "flate2",
@@ -335,7 +309,7 @@ dependencies = [
 
 [[package]]
 name = "caelbit-mcp"
-version = "0.19.0"
+version = "0.20.0"
 dependencies = [
  "base64 0.22.1",
  "caelbit-app",

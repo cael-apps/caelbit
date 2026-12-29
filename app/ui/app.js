@@ -249,6 +249,8 @@
     appearance: {
       theme_mode: 'system',
       color_theme: 'default',
+      accent_light: 'default',
+      accent_dark: 'default',
       boost_contrast: false,
       backdrop_blur: false,
       resolved_theme: 'light',
@@ -4058,6 +4060,7 @@
   let loadingSystemFonts = false;
   let cachedUserFonts = { generation: 0, families: [], faces: [], warnings: [] };
   let activeFontPrefsApi = null;
+  let activeAccentPrefsApi = null;
   let activeThemeActionsApi = null;
 
   function userFontOrigin() {
@@ -4081,6 +4084,8 @@
     S.appearance = {
       theme_mode: mode,
       color_theme: colorTheme,
+      accent_light: typeof ap.accent_light === 'string' && ap.accent_light.trim() ? ap.accent_light.trim() : 'default',
+      accent_dark: typeof ap.accent_dark === 'string' && ap.accent_dark.trim() ? ap.accent_dark.trim() : 'default',
       ui_font: typeof ap.ui_font === 'string' && ap.ui_font.trim() ? ap.ui_font.trim() : 'default',
       mono_font: typeof ap.mono_font === 'string' && ap.mono_font.trim() ? ap.mono_font.trim() : 'default',
       boost_contrast: boostContrast,
@@ -4111,6 +4116,12 @@
       if (link && link.getAttribute('href') !== wantHref) link.setAttribute('href', wantHref);
       if (userEl && userEl.textContent !== '') userEl.textContent = '';
     }
+    const accentEl = $('#user-accent-css');
+    const nextAccentCss = window.CaelUI && typeof window.CaelUI.renderAccentOverrideCss === 'function'
+      ? window.CaelUI.renderAccentOverrideCss(S.appearance.accent_light, S.appearance.accent_dark)
+      : '';
+    if (accentEl && accentEl.textContent !== nextAccentCss) accentEl.textContent = nextAccentCss;
+    window.CaelUI?.clearAccentPreviewCss();
     renderToolbar();
   }
 
@@ -4317,6 +4328,8 @@
       extOnOpen: EXT_ON_OPEN_DEFS.some(([k]) => k === st.extensions_on_open) ? st.extensions_on_open : 'ask',
       themeMode: THEME_CYCLE.includes(st.theme_mode) ? st.theme_mode : 'system',
       colorTheme: orderedThemeList().some(t => t.id === sanitizeColorTheme(st.color_theme)) ? sanitizeColorTheme(st.color_theme) : 'default',
+      accentLight: typeof st.accent_light === 'string' && st.accent_light.trim() ? st.accent_light.trim() : 'default',
+      accentDark: typeof st.accent_dark === 'string' && st.accent_dark.trim() ? st.accent_dark.trim() : 'default',
       uiFont: typeof st.ui_font === 'string' && st.ui_font.trim() ? st.ui_font.trim() : 'default',
       monoFont: typeof st.mono_font === 'string' && st.mono_font.trim() ? st.mono_font.trim() : 'default',
       boostContrast: st.boost_contrast ? 'on' : 'off',
@@ -4349,6 +4362,8 @@
         extOnOpen: currentControls.extOnOpen.value,
         themeMode: currentControls.getThemeMode(),
         colorTheme: currentControls.colorTheme.value,
+        accentLight: activeAccentPrefsApi ? activeAccentPrefsApi.getValues().accentLight : state.accentLight,
+        accentDark: activeAccentPrefsApi ? activeAccentPrefsApi.getValues().accentDark : state.accentDark,
         uiFont: activeFontPrefsApi ? activeFontPrefsApi.getUiFont() : state.uiFont,
         monoFont: activeFontPrefsApi ? activeFontPrefsApi.getMonoFont() : state.monoFont,
         boostContrast: currentControls.boostContrast.value,
@@ -4408,6 +4423,8 @@
           selectedThemeMode = k;
           state.themeMode = k;
           themeModeBtns.forEach(tb => { tb.setAttribute('aria-pressed', String(tb.dataset.themeMode === k)); });
+          const eff = k === 'dark' ? 'dark' : k === 'light' ? 'light' : (S.appearance.system_dark ? 'dark' : 'light');
+          activeAccentPrefsApi?.sync({ effectiveTheme: eff });
         });
         return btn;
       });
@@ -4504,6 +4521,20 @@
           })
         : null;
 
+      const effectiveTheme = state.themeMode === 'dark'
+        ? 'dark'
+        : state.themeMode === 'light'
+          ? 'light'
+          : (S.appearance.system_dark ? 'dark' : 'light');
+      activeAccentPrefsApi = window.CaelUI && typeof window.CaelUI.buildAccentPrefsSection === 'function'
+        ? window.CaelUI.buildAccentPrefsSection({
+            controlled: true,
+            accentLight: state.accentLight,
+            accentDark: state.accentDark,
+            effectiveTheme,
+          })
+        : null;
+
       activeThemeActionsApi = window.CaelUI && typeof window.CaelUI.buildThemeActionsSection === 'function'
         ? window.CaelUI.buildThemeActionsSection({
             deferReloadStatus: true,
@@ -4572,6 +4603,7 @@
             h('div', { class: 'settings-appearance' },
               h('div', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.theme_mode', null, 'Theme mode') }), themeModeGroup),
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.color_theme', null, 'Color theme') }), colorTheme),
+              activeAccentPrefsApi ? activeAccentPrefsApi.element : null,
               h('label', { class: 'field' }, h('span', { text: tStr('caelbit.prefs.boost_contrast', null, 'Boost UI contrast') }), boostContrast)),
             activeThemeActionsApi ? activeThemeActionsApi.element : null,
             activeFontPrefsApi ? activeFontPrefsApi.element : null,
@@ -4773,9 +4805,11 @@
       className: 'prefs-modal',
       body: initialLayout,
       onClose: () => {
+        window.CaelUI?.clearAccentPreviewCss();
         activePrefsState = null;
         currentControls = null;
         activeFontPrefsApi = null;
+        activeAccentPrefsApi = null;
         activeThemeActionsApi = null;
       },
       buttons: [
@@ -4796,6 +4830,8 @@
             const sync = await invoke('settings_set_appearance', {
               theme_mode: snap.themeMode,
               color_theme: snap.colorTheme,
+              accent_light: snap.accentLight || 'default',
+              accent_dark: snap.accentDark || 'default',
               boost_contrast: snap.boostContrast === 'on',
               backdrop_blur: snap.backdropBlur === 'on',
               ui_font: snap.uiFont || 'default',
@@ -4993,7 +5029,7 @@
           icon,
           h('div', { class: 'about-title-row' },
             h('span', { class: 'about-name', text: 'CaelBit' }),
-            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.19.0' }))),
+            h('span', { class: 'about-ver', dir: 'ltr', text: 'v0.20.0' }))),
         h('p', { class: 'about-desc', text: tStr('caelbit.app.description', null, 'Memory editor for single-player games with live value scanning, freezing, pointer chains, Cheat Engine .CT imports, Rhai extensions, and TOML/ZIP tables.') }),
         h('div', { class: 'about-actions' }, checkBtn, repoBtn),
         updateStatus,

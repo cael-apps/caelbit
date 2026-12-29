@@ -1030,6 +1030,8 @@ pub async fn settings_set_appearance(
     backdrop_blur: bool,
     ui_font: Option<String>,
     mono_font: Option<String>,
+    accent_light: Option<String>,
+    accent_dark: Option<String>,
 ) -> R<AppearanceSyncOut> {
     let settings = state.settings_set_appearance(
         theme_mode,
@@ -1038,6 +1040,8 @@ pub async fn settings_set_appearance(
         backdrop_blur,
         ui_font,
         mono_font,
+        accent_light,
+        accent_dark,
     );
     let system_dark = crate::platform::is_system_dark_mode();
     let sync = crate::platform::apply_native_appearance(&window, &settings, system_dark, true);

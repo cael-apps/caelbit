@@ -386,6 +386,8 @@ pub(crate) mod platform {
         AppearanceSyncOut {
             theme_mode: settings.theme_mode,
             color_theme,
+            accent_light: cael_core::themes::sanitize_accent_pref(&settings.accent_light),
+            accent_dark: cael_core::themes::sanitize_accent_pref(&settings.accent_dark),
             ui_font: cael_core::fonts::sanitize_font_pref(&settings.ui_font),
             mono_font: cael_core::fonts::sanitize_font_pref(&settings.mono_font),
             boost_contrast: settings.boost_contrast,
@@ -421,6 +423,9 @@ pub(crate) mod platform {
             serde_json::to_string(&link_href).unwrap_or_else(|_| "\"themes/default.css\"".into());
         let user_css_json =
             serde_json::to_string(user_theme_css.unwrap_or("")).unwrap_or_else(|_| "\"\"".into());
+        let accent_css =
+            cael_core::themes::render_accent_override_css(&sync.accent_light, &sync.accent_dark);
+        let accent_css_json = serde_json::to_string(&accent_css).unwrap_or_else(|_| "\"\"".into());
         let custom_css_json = serde_json::to_string(custom_css).unwrap_or_else(|_| "\"\"".into());
         let ui_font_stack = font_pref_css_stack(&sync.ui_font, false);
         let mono_font_stack = font_pref_css_stack(&sync.mono_font, true);
@@ -448,6 +453,7 @@ pub(crate) mod platform {
   }}
   const href = {href_json};
   const userCss = {user_css_json};
+  const accentCss = {accent_css_json};
   const customCss = {custom_css_json};
   const applyStyles = () => {{
     const link = document.getElementById('theme-css');
@@ -458,11 +464,15 @@ pub(crate) mod platform {
     if (userEl && userEl.textContent !== userCss) {{
       userEl.textContent = userCss;
     }}
+    const accentEl = document.getElementById('user-accent-css');
+    if (accentEl && accentEl.textContent !== accentCss) {{
+      accentEl.textContent = accentCss;
+    }}
     const customEl = document.getElementById('user-custom-css');
     if (customEl && customEl.textContent !== customCss) {{
       customEl.textContent = customCss;
     }}
-    return !!(link && userEl && customEl);
+    return !!(link && userEl && accentEl && customEl);
   }};
   if (!applyStyles() && typeof MutationObserver !== 'undefined') {{
     const obs = new MutationObserver(() => {{
@@ -534,7 +544,10 @@ pub(crate) mod platform {
                 (true, false)
             } else {
                 let native = prev.is_none_or(|p| {
-                    p.resolved_theme != next.resolved_theme || p.color_theme != next.color_theme
+                    p.resolved_theme != next.resolved_theme
+                        || p.color_theme != next.color_theme
+                        || p.accent_light != next.accent_light
+                        || p.accent_dark != next.accent_dark
                 });
                 *guard = Some(next.clone());
                 (false, native)
@@ -1423,6 +1436,8 @@ mod tests {
         let sync = AppearanceSyncOut {
             theme_mode: ThemeMode::Dark,
             color_theme: "my-custom".to_string(),
+            accent_light: "emerald".to_string(),
+            accent_dark: "#f5b83d".to_string(),
             ui_font: "default".to_string(),
             mono_font: "default".to_string(),
             boost_contrast: true,
@@ -1440,6 +1455,9 @@ mod tests {
         assert!(js.contains("r.dataset.contrast = 'high'"));
         assert!(js.contains("r.dataset.backdropBlur = \"on\""));
         assert!(js.contains("user-theme-css"));
+        assert!(js.contains("user-accent-css"));
+        assert!(js.contains("#0d7a52"));
+        assert!(js.contains("#f5b83d"));
         assert!(js.contains("user-custom-css"));
         assert!(js.contains("MutationObserver"));
         assert!(js.contains("themes/default.css"));

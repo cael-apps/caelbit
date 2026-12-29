@@ -345,6 +345,10 @@ pub struct SettingsOut {
     pub theme_mode: ThemeMode,
     /// color theme identifier (built-in or user custom slug)
     pub color_theme: String,
+    /// per-mode Light accent preference ("default", preset ID, or `#rrggbb`)
+    pub accent_light: String,
+    /// per-mode Dark accent preference ("default", preset ID, or `#rrggbb`)
+    pub accent_dark: String,
     /// extra UI contrast boost flag
     pub boost_contrast: bool,
     /// modal backdrop blur flag
@@ -2122,6 +2126,8 @@ impl AppState {
             on_top: s.on_top,
             theme_mode: s.theme_mode,
             color_theme: sanitize_color_theme(&s.color_theme),
+            accent_light: cael_core::themes::sanitize_accent_pref(&s.accent_light),
+            accent_dark: cael_core::themes::sanitize_accent_pref(&s.accent_dark),
             boost_contrast: s.boost_contrast,
             backdrop_blur: s.backdrop_blur,
             gpu_acceleration: s.gpu_acceleration,
@@ -2170,7 +2176,9 @@ impl AppState {
     }
 
     /// Update appearance settings (`theme_mode`, `color_theme`, `boost_contrast`, `backdrop_blur`,
-    /// and optional `ui_font`/`mono_font`), save them, and return the normalized [`SettingsOut`].
+    /// optional `ui_font`/`mono_font`, and optional `accent_light`/`accent_dark`), save them, and
+    /// return the normalized [`SettingsOut`].
+    #[allow(clippy::too_many_arguments)]
     pub fn settings_set_appearance(
         &self,
         theme_mode: ThemeMode,
@@ -2179,6 +2187,8 @@ impl AppState {
         backdrop_blur: bool,
         ui_font: Option<String>,
         mono_font: Option<String>,
+        accent_light: Option<String>,
+        accent_dark: Option<String>,
     ) -> SettingsOut {
         let clean_theme = sanitize_color_theme(color_theme);
         {
@@ -2192,6 +2202,12 @@ impl AppState {
             }
             if let Some(mf) = mono_font {
                 s.mono_font = cael_core::fonts::sanitize_font_pref(&mf);
+            }
+            if let Some(al) = accent_light {
+                s.accent_light = cael_core::themes::sanitize_accent_pref(&al);
+            }
+            if let Some(ad) = accent_dark {
+                s.accent_dark = cael_core::themes::sanitize_accent_pref(&ad);
             }
         }
         self.save_settings();
@@ -2934,6 +2950,8 @@ mod tests {
         let initial = state.settings_get();
         assert_eq!(initial.theme_mode, ThemeMode::System);
         assert_eq!(initial.color_theme, "default");
+        assert_eq!(initial.accent_light, "default");
+        assert_eq!(initial.accent_dark, "default");
         assert_eq!(initial.ui_font, "default");
         assert_eq!(initial.mono_font, "default");
         assert!(!initial.boost_contrast);
@@ -2946,21 +2964,49 @@ mod tests {
             true,
             Some("Inter".to_string()),
             Some("Cascadia Mono".to_string()),
+            Some("EMERALD".to_string()),
+            Some("#abc".to_string()),
         );
         assert_eq!(updated.theme_mode, ThemeMode::Dark);
         assert_eq!(updated.color_theme, "high-contrast");
+        assert_eq!(updated.accent_light, "emerald");
+        assert_eq!(updated.accent_dark, "#aabbcc");
         assert_eq!(updated.ui_font, "Inter");
         assert_eq!(updated.mono_font, "Cascadia Mono");
         assert!(updated.boost_contrast);
         assert!(updated.backdrop_blur);
 
-        // Passing None leaves existing font prefs untouched.
-        let keep_fonts =
-            state.settings_set_appearance(ThemeMode::Dark, "default", false, false, None, None);
-        assert_eq!(keep_fonts.ui_font, "Inter");
-        assert_eq!(keep_fonts.mono_font, "Cascadia Mono");
+        // Passing None leaves existing font and accent prefs untouched.
+        let keep_optional = state.settings_set_appearance(
+            ThemeMode::Dark,
+            "default",
+            false,
+            false,
+            None,
+            None,
+            None,
+            None,
+        );
+        assert_eq!(keep_optional.ui_font, "Inter");
+        assert_eq!(keep_optional.mono_font, "Cascadia Mono");
+        assert_eq!(keep_optional.accent_light, "emerald");
+        assert_eq!(keep_optional.accent_dark, "#aabbcc");
 
-        // Hostile CSS/HTML/BiDi font injections fall back cleanly to "default".
+        // Normalized #rrggbb hex values are accepted.
+        let custom_hex = state.settings_set_appearance(
+            ThemeMode::Light,
+            "default",
+            false,
+            false,
+            None,
+            None,
+            Some(" #1CC68C ".to_string()),
+            Some("ROSE".to_string()),
+        );
+        assert_eq!(custom_hex.accent_light, "#1cc68c");
+        assert_eq!(custom_hex.accent_dark, "rose");
+
+        // Hostile CSS/HTML/BiDi font and accent injections fall back cleanly to "default".
         let fallback = state.settings_set_appearance(
             ThemeMode::Light,
             "../evil",
@@ -2968,9 +3014,13 @@ mod tests {
             false,
             Some("Arial; background:url(x)".to_string()),
             Some("Mono\u{202E}<script>".to_string()),
+            Some("</style><script>alert(1)</script>".to_string()),
+            Some("#123456;color:red".to_string()),
         );
         assert_eq!(fallback.theme_mode, ThemeMode::Light);
         assert_eq!(fallback.color_theme, "default");
+        assert_eq!(fallback.accent_light, "default");
+        assert_eq!(fallback.accent_dark, "default");
         assert_eq!(fallback.ui_font, "default");
         assert_eq!(fallback.mono_font, "default");
         assert!(!fallback.boost_contrast);
@@ -2983,9 +3033,13 @@ mod tests {
             false,
             Some("system".to_string()),
             Some("system".to_string()),
+            Some("theme".to_string()),
+            Some("default".to_string()),
         );
         assert_eq!(system.ui_font, "system");
         assert_eq!(system.mono_font, "system");
+        assert_eq!(system.accent_light, "default");
+        assert_eq!(system.accent_dark, "default");
     }
 
     #[test]

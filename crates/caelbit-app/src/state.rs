@@ -799,11 +799,25 @@ fn lenient_font_pref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D
     }
 }
 
+fn default_accent_pref() -> String {
+    cael_core::themes::ACCENT_VALUE_DEFAULT.to_string()
+}
+
+fn lenient_accent_pref<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let any: serde_json::Value = serde::Deserialize::deserialize(d)?;
+    match any {
+        serde_json::Value::String(s) => Ok(cael_core::themes::sanitize_accent_pref(&s)),
+        _ => Ok(default_accent_pref()),
+    }
+}
+
 /// Synchronized window appearance state returned to the frontend.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct AppearanceSyncOut {
     pub theme_mode: ThemeMode,
     pub color_theme: String,
+    pub accent_light: String,
+    pub accent_dark: String,
     pub ui_font: String,
     pub mono_font: String,
     pub boost_contrast: bool,
@@ -858,6 +872,18 @@ pub struct Settings {
         deserialize_with = "lenient_color_theme"
     )]
     pub color_theme: String,
+    /// Per-mode Light accent preference ("default", preset ID, or normalized `#rrggbb`).
+    #[serde(
+        default = "default_accent_pref",
+        deserialize_with = "lenient_accent_pref"
+    )]
+    pub accent_light: String,
+    /// Per-mode Dark accent preference ("default", preset ID, or normalized `#rrggbb`).
+    #[serde(
+        default = "default_accent_pref",
+        deserialize_with = "lenient_accent_pref"
+    )]
+    pub accent_dark: String,
     /// Extra UI contrast boost flag.
     #[serde(default, deserialize_with = "lenient")]
     pub boost_contrast: bool,
@@ -920,6 +946,8 @@ impl Default for Settings {
             table_extensions: RememberedTables::default(),
             theme_mode: ThemeMode::System,
             color_theme: default_color_theme(),
+            accent_light: default_accent_pref(),
+            accent_dark: default_accent_pref(),
             boost_contrast: false,
             backdrop_blur: false,
             gpu_acceleration: false,
@@ -2034,6 +2062,8 @@ mod tests {
         assert_eq!(parsed.claude.token, "keep-me");
         assert_eq!(parsed.theme_mode, ThemeMode::System);
         assert_eq!(parsed.color_theme, "default");
+        assert_eq!(parsed.accent_light, "default");
+        assert_eq!(parsed.accent_dark, "default");
         assert!(!parsed.boost_contrast);
         assert!(!parsed.backdrop_blur);
         assert!(!parsed.gpu_acceleration);
@@ -2122,6 +2152,56 @@ mod tests {
             assert_eq!(parsed.language, expected, "input: {json}");
         }
         assert_eq!(Settings::default().language, "system");
+    }
+
+    #[test]
+    fn settings_accent_prefs_normalize_and_reject_hostile_values() {
+        let cases = [
+            (r#"{}"#, "default", "default"),
+            (
+                r#"{"accent_light": "EMERALD", "accent_dark": "  Violet "}"#,
+                "emerald",
+                "violet",
+            ),
+            (
+                r##"{"accent_light": "#abc", "accent_dark": " #F5B83D "}"##,
+                "#aabbcc",
+                "#f5b83d",
+            ),
+            (
+                r#"{"accent_light": "theme", "accent_dark": "DEFAULT"}"#,
+                "default",
+                "default",
+            ),
+            (
+                r#"{"accent_light": "</style><script>alert(1)</script>", "accent_dark": "red; background:url(x)"}"#,
+                "default",
+                "default",
+            ),
+            (
+                r##"{"accent_light": "#12345", "accent_dark": "rgb(0,0,0)"}"##,
+                "default",
+                "default",
+            ),
+            (
+                r#"{"accent_light": 42, "accent_dark": ["rose"]}"#,
+                "default",
+                "default",
+            ),
+            (
+                r#"{"accent_light": null, "accent_dark": {"id": "teal"}}"#,
+                "default",
+                "default",
+            ),
+        ];
+        for (json, exp_light, exp_dark) in cases {
+            let parsed: Settings = serde_json::from_str(json).unwrap();
+            assert_eq!(parsed.accent_light, exp_light, "light input: {json}");
+            assert_eq!(parsed.accent_dark, exp_dark, "dark input: {json}");
+        }
+        let def = Settings::default();
+        assert_eq!(def.accent_light, "default");
+        assert_eq!(def.accent_dark, "default");
     }
 
     #[test]

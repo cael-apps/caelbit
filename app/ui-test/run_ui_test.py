@@ -4622,7 +4622,7 @@ try:
         expect(page.locator(".modal > h3")).to_have_text("About CaelBit")
         expect(page.locator("img.about-icon")).to_have_attribute("src", "icon-128.png")
         expect(page.locator(".about-name")).to_have_text("CaelBit")
-        expect(page.locator(".about-ver")).to_have_text("v0.19.0")
+        expect(page.locator(".about-ver")).to_have_text("v0.20.0")
         expect(page.locator("#btn-check-updates")).to_have_class(re.compile(r"\bprimary\b"))
         expect(page.locator("#btn-about-repo")).to_have_attribute("title", "https://github.com/cael-apps/caelbit")
         expect(page.locator(".about-credits")).to_have_text("MIT License · Fonts: Atkinson Hyperlegible (SIL OFL 1.1)")

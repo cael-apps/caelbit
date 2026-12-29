@@ -8,6 +8,11 @@ Release automation reads each `## [version]` / `## <version>` section directly a
 
 ## [Unreleased]
 
+## [0.20.0] - 2026-12-28
+
+### Added
+- **Configurable Light & Dark Accent Colors (`cael-kit v0.9.0`):** Added separate **Light Accent** and **Dark Accent** preferences in **Preferences → Appearance** (`Theme Default`, 8 WCAG AA preset swatches, native color picker, and `#rgb`/`#rrggbb` hex input with live contrast warning and live preview cleared on Cancel). Accent overrides are sanitized via `cael_core::themes::sanitize_accent_pref`, persisted in `settings.json`, injected zero-flash into `#user-accent-css` between theme CSS and `custom.css`, and synced with `chrome.css` / `chrome.js`. Bumped `cael-core` and `cael-ui` to `cael-kit v0.9.0` and app version to `0.20.0`.
+
 ## [0.19.0] - 2026-12-28
 
 ### Changed

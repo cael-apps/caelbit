@@ -66,9 +66,7 @@
 
   function sanitizeFontFamily(raw) {
     if (typeof raw !== "string") return null;
-    const cleaned = stripControlChars(
-      raw.replace(BIDI_CONTROL_RE, "").replace(/\s+/g, " "),
-    ).trim();
+    const cleaned = stripControlChars(raw.replace(BIDI_CONTROL_RE, "").replace(/\s+/g, " ")).trim();
     if (!cleaned) return null;
     if (Array.from(cleaned).length > MAX_FONT_FAMILY_LEN) return null;
     if (FORBIDDEN_FONT_CHARS_RE.test(cleaned)) return null;
@@ -130,11 +128,7 @@
   }
 
   function syncUserFontFaces(faces, opts = {}) {
-    if (
-      typeof document === "undefined" ||
-      !document.fonts ||
-      typeof FontFace !== "function"
-    ) {
+    if (typeof document === "undefined" || !document.fonts || typeof FontFace !== "function") {
       return;
     }
     while (loadedUserFontFaces.length > 0) {
@@ -147,7 +141,8 @@
     }
     if (!Array.isArray(faces) || faces.length === 0) return;
 
-    const rawPrefix = typeof opts.urlPrefix === "string" ? opts.urlPrefix.trim().replace(/\/+$/, "") : "";
+    const rawPrefix =
+      typeof opts.urlPrefix === "string" ? opts.urlPrefix.trim().replace(/\/+$/, "") : "";
     const prefix = rawPrefix && SAFE_FONT_URL_PREFIX_RE.test(rawPrefix) ? rawPrefix : "";
 
     faces.forEach((entry) => {
@@ -172,11 +167,11 @@
           : "100 900";
       const url = `${prefix}/cael/user-fonts/${id}`;
       try {
-        const ff = new FontFace(
-          JSON.stringify(family),
-          `url("${url}") format("${fmt}")`,
-          { weight, style, display: "swap" },
-        );
+        const ff = new FontFace(JSON.stringify(family), `url("${url}") format("${fmt}")`, {
+          weight,
+          style,
+          display: "swap",
+        });
         document.fonts.add(ff);
         loadedUserFontFaces.push(ff);
         if (typeof ff.load === "function") {
@@ -248,19 +243,11 @@
         ? tr("common.prefs.font.default_mono", "Default (Atkinson Hyperlegible Mono)")
         : tr("common.prefs.font.default_ui", "Default (Atkinson Hyperlegible Next)"),
     );
-    appendOption(
-      selectEl,
-      "system",
-      tr("common.prefs.font.system_default", "System Default"),
-    );
+    appendOption(selectEl, "system", tr("common.prefs.font.system_default", "System Default"));
 
     if (allowContentPresets) {
       appendOption(selectEl, "serif", tr("common.prefs.font.preset_serif", "Serif"));
-      appendOption(
-        selectEl,
-        "monospace",
-        tr("common.prefs.font.preset_monospace", "Monospace"),
-      );
+      appendOption(selectEl, "monospace", tr("common.prefs.font.preset_monospace", "Monospace"));
     }
 
     const customList = sortFontNames(state.userFonts?.families, collator);
@@ -403,6 +390,442 @@
       ul.appendChild(li);
     });
     container.appendChild(ul);
+  }
+
+  const ACCENT_PRESETS = [
+    { id: "blue", label: "Blue", lightHex: "#0969da", darkHex: "#58a6ff" },
+    { id: "emerald", label: "Emerald", lightHex: "#0d7a52", darkHex: "#2dd49c" },
+    { id: "teal", label: "Teal", lightHex: "#0c7489", darkHex: "#38d9e8" },
+    { id: "amber", label: "Amber", lightHex: "#9a5b00", darkHex: "#f5b83d" },
+    { id: "coral", label: "Coral", lightHex: "#c82829", darkHex: "#ff7b72" },
+    { id: "rose", label: "Rose", lightHex: "#c12767", darkHex: "#f778ba" },
+    { id: "violet", label: "Violet", lightHex: "#7c3aed", darkHex: "#b392f0" },
+    { id: "slate", label: "Slate", lightHex: "#475569", darkHex: "#cbd5e1" },
+  ];
+
+  function parseAccentHexRgb(raw) {
+    if (typeof raw !== "string") return null;
+    const hex = raw.trim().replace(/^#/, "");
+    if (/^[0-9a-fA-F]{6}$/.test(hex)) {
+      return [
+        Number.parseInt(hex.slice(0, 2), 16),
+        Number.parseInt(hex.slice(2, 4), 16),
+        Number.parseInt(hex.slice(4, 6), 16),
+      ];
+    }
+    if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+      return [
+        Number.parseInt(hex[0] + hex[0], 16),
+        Number.parseInt(hex[1] + hex[1], 16),
+        Number.parseInt(hex[2] + hex[2], 16),
+      ];
+    }
+    return null;
+  }
+
+  function normalizeAccentValue(raw) {
+    if (typeof raw !== "string") return "default";
+    const trimmed = raw.trim().toLowerCase();
+    if (!trimmed || trimmed === "default" || trimmed === "theme") return "default";
+    if (ACCENT_PRESETS.some((p) => p.id === trimmed)) return trimmed;
+    const rgb = parseAccentHexRgb(trimmed);
+    if (!rgb) return "default";
+    return "#" + rgb.map((v) => v.toString(16).padStart(2, "0")).join("");
+  }
+
+  function accentSrgbLinear(ch) {
+    const c = ch / 255;
+    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  }
+
+  function accentLuminance(rgb) {
+    return (
+      0.2126 * accentSrgbLinear(rgb[0]) +
+      0.7152 * accentSrgbLinear(rgb[1]) +
+      0.0722 * accentSrgbLinear(rgb[2])
+    );
+  }
+
+  function accentContrastRatio(a, b) {
+    const la = accentLuminance(a);
+    const lb = accentLuminance(b);
+    const lighter = Math.max(la, lb);
+    const darker = Math.min(la, lb);
+    return (lighter + 0.05) / (darker + 0.05);
+  }
+
+  function accentBestFgHex(rgb) {
+    return accentContrastRatio(rgb, [0, 0, 0]) >= accentContrastRatio(rgb, [255, 255, 255])
+      ? "#000000"
+      : "#ffffff";
+  }
+
+  function resolveAccentHex(val, isDark) {
+    const clean = normalizeAccentValue(val);
+    if (clean === "default") return null;
+    const preset = ACCENT_PRESETS.find((p) => p.id === clean);
+    if (preset) return isDark ? preset.darkHex : preset.lightHex;
+    return clean;
+  }
+
+  function accentDisplayLabel(val) {
+    const clean = normalizeAccentValue(val);
+    if (clean === "default") return tr("common.prefs.accent.default", "Theme Default");
+    const preset = ACCENT_PRESETS.find((p) => p.id === clean);
+    if (preset) return tr(`common.prefs.accent.${preset.id}`, preset.label);
+    return clean;
+  }
+
+  function renderAccentOverrideCss(accentLight, accentDark) {
+    const blocks = [];
+    const lightHex = resolveAccentHex(accentLight, false);
+    if (lightHex) {
+      const rgb = parseAccentHexRgb(lightHex);
+      if (rgb) {
+        blocks.push(
+          `html[data-theme="light"] {\n  --accent: ${lightHex};\n  --accent-fg: ${accentBestFgHex(rgb)};\n  --bg-active: rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.14);\n}`,
+        );
+      }
+    }
+    const darkHex = resolveAccentHex(accentDark, true);
+    if (darkHex) {
+      const rgb = parseAccentHexRgb(darkHex);
+      if (rgb) {
+        blocks.push(
+          `html[data-theme="dark"] {\n  --accent: ${darkHex};\n  --accent-fg: ${accentBestFgHex(rgb)};\n  --bg-active: rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, 0.24);\n}`,
+        );
+      }
+    }
+    return blocks.join("\n");
+  }
+
+  function clearAccentPreviewCss() {
+    document.getElementById("cael-accent-preview")?.remove();
+  }
+
+  function setAccentPreviewCss(mode, value) {
+    const isDark = mode === "dark";
+    const hex = resolveAccentHex(value, isDark);
+    if (!hex) {
+      clearAccentPreviewCss();
+      return;
+    }
+    const rgb = parseAccentHexRgb(hex);
+    if (!rgb) return;
+    const fg = accentBestFgHex(rgb);
+    const alpha = isDark ? "0.24" : "0.14";
+    let styleEl = document.getElementById("cael-accent-preview");
+    if (!styleEl) {
+      styleEl = document.createElement("style");
+      styleEl.id = "cael-accent-preview";
+      const anchor =
+        document.getElementById("user-accent-css") ||
+        document.getElementById("cael-theme-style") ||
+        document.getElementById("user-theme-css");
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(styleEl, anchor.nextSibling);
+      } else {
+        document.head.appendChild(styleEl);
+      }
+    }
+    styleEl.textContent = `html[data-theme="${isDark ? "dark" : "light"}"] { --accent: ${hex}; --accent-fg: ${fg}; --bg-active: rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${alpha}); }`;
+  }
+
+  function buildAccentPrefsSection(opts = {}) {
+    const controlled = Boolean(opts.controlled);
+    const group = document.createElement("div");
+    group.className = "prefs-row accent-prefs-group";
+
+    let curLight = normalizeAccentValue(opts.accentLight);
+    let curDark = normalizeAccentValue(opts.accentDark);
+    let curEffective = opts.effectiveTheme === "dark" ? "dark" : "light";
+
+    const rowApis = {};
+
+    function emitPreview(mode, val) {
+      if (typeof opts.onPreview === "function") {
+        opts.onPreview(mode, val);
+      } else {
+        setAccentPreviewCss(mode, val);
+      }
+    }
+
+    function makeModeRow(mode) {
+      const isDark = mode === "dark";
+      const labelText = isDark
+        ? tr("common.prefs.accent.dark", "Dark Accent")
+        : tr("common.prefs.accent.light", "Light Accent");
+      const bgRgb = isDark ? [0, 0, 0] : [255, 255, 255];
+      let debounceTimer = 0;
+
+      const row = document.createElement("div");
+      row.className = "accent-mode-row";
+      row.setAttribute("data-accent-mode", mode);
+
+      const head = document.createElement("div");
+      head.className = "accent-row-head";
+      const titleWrap = document.createElement("div");
+      titleWrap.className = "accent-row-title";
+      const lbl = document.createElement("span");
+      lbl.className = "prefs-row-label";
+      lbl.textContent = labelText;
+      const badge = document.createElement("span");
+      badge.className = "accent-active-badge hidden";
+      badge.textContent = tr("common.prefs.accent.active", "Active");
+      titleWrap.appendChild(lbl);
+      titleWrap.appendChild(badge);
+      const currentReadout = document.createElement("span");
+      currentReadout.className = "accent-current-label";
+      head.appendChild(titleWrap);
+      head.appendChild(currentReadout);
+      row.appendChild(head);
+
+      const strip = document.createElement("div");
+      strip.className = "accent-swatch-row";
+      strip.setAttribute("role", "radiogroup");
+      strip.setAttribute("aria-label", labelText);
+
+      const defaultBtn = document.createElement("button");
+      defaultBtn.type = "button";
+      defaultBtn.className = "accent-default-btn";
+      defaultBtn.textContent = tr("common.prefs.accent.default", "Theme Default");
+      defaultBtn.setAttribute("role", "radio");
+      defaultBtn.setAttribute("data-accent-preset", "default");
+      defaultBtn.addEventListener("click", () => {
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = 0;
+        }
+        if (isDark) curDark = "default";
+        else curLight = "default";
+        if (!controlled) {
+          clearAccentPreviewCss();
+          opts.onChange?.(mode, "default");
+        } else {
+          emitPreview(mode, "default");
+        }
+        updateRow("default");
+      });
+      strip.appendChild(defaultBtn);
+
+      const swatchButtons = ACCENT_PRESETS.map((preset) => {
+        const hex = isDark ? preset.darkHex : preset.lightHex;
+        const rgb = parseAccentHexRgb(hex) || [88, 166, 255];
+        const localized = tr(`common.prefs.accent.${preset.id}`, preset.label);
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "accent-swatch";
+        btn.setAttribute("role", "radio");
+        btn.setAttribute("data-accent-preset", preset.id);
+        btn.setAttribute("aria-label", localized);
+        btn.title = `${localized} (${hex})`;
+        btn.style.setProperty("--swatch-color", hex);
+        btn.style.setProperty("--swatch-fg", accentBestFgHex(rgb));
+        btn.addEventListener("click", () => {
+          if (debounceTimer) {
+            clearTimeout(debounceTimer);
+            debounceTimer = 0;
+          }
+          if (isDark) curDark = preset.id;
+          else curLight = preset.id;
+          if (!controlled) {
+            clearAccentPreviewCss();
+            opts.onChange?.(mode, preset.id);
+          } else {
+            emitPreview(mode, preset.id);
+          }
+          updateRow(preset.id);
+        });
+        strip.appendChild(btn);
+        return { id: preset.id, btn };
+      });
+
+      const customGroup = document.createElement("div");
+      customGroup.className = "accent-custom-group";
+      const colorInput = document.createElement("input");
+      colorInput.type = "color";
+      colorInput.className = "accent-color-input";
+      colorInput.id = `pref-accent-${mode}-picker`;
+      colorInput.setAttribute(
+        "aria-label",
+        isDark
+          ? tr("common.prefs.accent.dark_custom", "Custom dark accent")
+          : tr("common.prefs.accent.light_custom", "Custom light accent"),
+      );
+      colorInput.title = tr("common.prefs.accent.custom_title", "Pick a custom accent");
+
+      const hexInput = document.createElement("input");
+      hexInput.type = "text";
+      hexInput.className = "accent-hex-input";
+      hexInput.id = `pref-accent-${mode}-hex`;
+      hexInput.maxLength = 7;
+      hexInput.dir = "ltr";
+      hexInput.spellcheck = false;
+      hexInput.autocomplete = "off";
+      hexInput.placeholder = "#rrggbb";
+      hexInput.setAttribute(
+        "aria-label",
+        isDark
+          ? tr("common.prefs.accent.dark_hex", "Dark accent hex code")
+          : tr("common.prefs.accent.light_hex", "Light accent hex code"),
+      );
+
+      colorInput.addEventListener("input", () => {
+        const picked = normalizeAccentValue(colorInput.value);
+        if (picked === "default") return;
+        if (isDark) curDark = picked;
+        else curLight = picked;
+        emitPreview(mode, picked);
+        updateRow(picked);
+        if (!controlled) {
+          if (debounceTimer) clearTimeout(debounceTimer);
+          debounceTimer = setTimeout(() => {
+            debounceTimer = 0;
+            opts.onChange?.(mode, picked);
+          }, 150);
+        }
+      });
+
+      colorInput.addEventListener("change", () => {
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = 0;
+        }
+        const picked = normalizeAccentValue(colorInput.value);
+        if (picked === "default") return;
+        if (isDark) curDark = picked;
+        else curLight = picked;
+        updateRow(picked);
+        if (!controlled) {
+          opts.onChange?.(mode, picked);
+        } else {
+          emitPreview(mode, picked);
+        }
+      });
+
+      const commitHexInput = () => {
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = 0;
+        }
+        const raw = hexInput.value.trim();
+        if (!raw) {
+          if (isDark) curDark = "default";
+          else curLight = "default";
+          if (!controlled) {
+            clearAccentPreviewCss();
+            opts.onChange?.(mode, "default");
+          } else {
+            emitPreview(mode, "default");
+          }
+          updateRow("default");
+          return;
+        }
+        const candidate = raw.startsWith("#") ? raw : `#${raw}`;
+        const rgb = parseAccentHexRgb(candidate);
+        if (!rgb) {
+          updateRow(isDark ? curDark : curLight);
+          return;
+        }
+        const normalized = normalizeAccentValue(candidate);
+        if (isDark) curDark = normalized;
+        else curLight = normalized;
+        updateRow(normalized);
+        if (!controlled) {
+          opts.onChange?.(mode, normalized);
+        } else {
+          emitPreview(mode, normalized);
+        }
+      };
+
+      hexInput.addEventListener("change", commitHexInput);
+      hexInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitHexInput();
+        }
+      });
+
+      customGroup.appendChild(colorInput);
+      customGroup.appendChild(hexInput);
+      strip.appendChild(customGroup);
+      row.appendChild(strip);
+
+      const warn = document.createElement("div");
+      warn.className = "prefs-notice warn accent-contrast-warn hidden";
+      warn.setAttribute("role", "status");
+      warn.setAttribute("aria-live", "polite");
+      row.appendChild(warn);
+
+      function updateRow(rawVal) {
+        const val = normalizeAccentValue(rawVal);
+        const isDefault = val === "default";
+        const isPreset = ACCENT_PRESETS.some((p) => p.id === val);
+        const isCustom = !isDefault && !isPreset;
+
+        badge.classList.toggle("hidden", curEffective !== mode);
+        currentReadout.textContent = accentDisplayLabel(val);
+
+        defaultBtn.classList.toggle("is-selected", isDefault);
+        defaultBtn.setAttribute("aria-checked", String(isDefault));
+
+        for (const item of swatchButtons) {
+          const active = val === item.id;
+          item.btn.classList.toggle("is-selected", active);
+          item.btn.setAttribute("aria-checked", String(active));
+          item.btn.textContent = active ? "✓" : "";
+        }
+
+        const resolvedHex = resolveAccentHex(val, isDark) || (isDark ? "#58a6ff" : "#0969da");
+        if (document.activeElement !== colorInput) {
+          colorInput.value = resolvedHex;
+        }
+        colorInput.classList.toggle("is-selected", isCustom);
+        if (document.activeElement !== hexInput) {
+          hexInput.value = isCustom ? val : "";
+        }
+
+        if (isCustom) {
+          const rgb = parseAccentHexRgb(val);
+          const ratio = rgb ? accentContrastRatio(rgb, bgRgb) : 21;
+          if (ratio < 4.5) {
+            warn.textContent = tr(
+              "common.prefs.accent.low_contrast",
+              "Low contrast ({ratio}:1) against background — may be hard to read.",
+              { ratio: ratio.toFixed(1) },
+            );
+            warn.classList.remove("hidden");
+          } else {
+            warn.textContent = "";
+            warn.classList.add("hidden");
+          }
+        } else {
+          warn.textContent = "";
+          warn.classList.add("hidden");
+        }
+      }
+
+      rowApis[mode] = updateRow;
+      updateRow(isDark ? curDark : curLight);
+      return row;
+    }
+
+    group.appendChild(makeModeRow("light"));
+    group.appendChild(makeModeRow("dark"));
+
+    return {
+      element: group,
+      getValues: () => ({ accentLight: curLight, accentDark: curDark }),
+      sync: (next = {}) => {
+        if (typeof next.accentLight === "string") curLight = normalizeAccentValue(next.accentLight);
+        if (typeof next.accentDark === "string") curDark = normalizeAccentValue(next.accentDark);
+        if (next.effectiveTheme === "dark" || next.effectiveTheme === "light") {
+          curEffective = next.effectiveTheme;
+        }
+        rowApis.light(curLight);
+        rowApis.dark(curDark);
+      },
+    };
   }
 
   function buildThemeActionsSection(opts = {}) {
@@ -647,7 +1070,8 @@
         if (Object.hasOwn(next, "loadingSystemFonts")) {
           state.loadingSystemFonts = Boolean(next.loadingSystemFonts);
         }
-        if (typeof next.uiFont === "string") state.uiFont = normalizeFontPrefValue(next.uiFont, false);
+        if (typeof next.uiFont === "string")
+          state.uiFont = normalizeFontPrefValue(next.uiFont, false);
         else state.uiFont = uiSelect.value || state.uiFont;
         if (contentSelect) {
           if (typeof next.contentFont === "string") {
@@ -1086,7 +1510,12 @@
     activeAppDialogOnResponse = null;
     activeAppDialogSpec = null;
 
-    if (resolvedChoice === "copy" && spec && typeof spec.detail === "string" && spec.detail.length > 0) {
+    if (
+      resolvedChoice === "copy" &&
+      spec &&
+      typeof spec.detail === "string" &&
+      spec.detail.length > 0
+    ) {
       const copiedMsg = tr("common.dialog.external_link_copied", "Link copied to clipboard.");
       const failedMsg = tr("common.dialog.external_link_copy_failed", "Could not copy link.");
       copyDialogTextToClipboard(
@@ -2092,7 +2521,8 @@
     if (items.length === 0) {
       list.innerHTML = `<div class="palette-empty">${escapeHtml(tr("common.palette.no_results", "No matching results."))}</div>`;
       input.removeAttribute("aria-activedescendant");
-      if (status) status.textContent = tr("common.palette.no_results_status", "No matching results");
+      if (status)
+        status.textContent = tr("common.palette.no_results_status", "No matching results");
       return;
     }
 
@@ -2162,7 +2592,10 @@
 
   function openCommandPalette(provider, initialPrefix = "") {
     const paletteLabel = tr("common.a11y.command_palette", "Command Palette");
-    const paletteResultsLabel = tr("common.a11y.command_palette_results", "Command palette results");
+    const paletteResultsLabel = tr(
+      "common.a11y.command_palette_results",
+      "Command palette results",
+    );
     const modal = ensureElement("palette-modal", () => {
       const div = document.createElement("div");
       div.className = "cael-modal-backdrop hidden";
@@ -2751,22 +3184,32 @@
   const ICONS = {
     back: '<svg class="cael-icon-directional" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M7.78 12.53a.75.75 0 0 1-1.06 0L2.47 8.28a.75.75 0 0 1 0-1.06l4.25-4.25a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L4.81 7h7.44a.75.75 0 0 1 0 1.5H4.81l2.97 2.97a.75.75 0 0 1 0 1.06Z"/></svg>',
     fwd: '<svg class="cael-icon-directional" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8.22 2.97a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l2.97-2.97H3.75a.75.75 0 0 1 0-1.5h7.44L8.22 4.03a.75.75 0 0 1 0-1.06Z"/></svg>',
-    reload: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>',
+    reload:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>',
     toc: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2 4a1 1 0 1 0 0-2 1 1 0 0 0 0 2Zm3.75-1.5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5Zm0 5a.75.75 0 0 0 0 1.5h8.5a.75.75 0 0 0 0-1.5h-8.5ZM3 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0Zm-1 6a1 1 0 1 0 0-2 1 1 0 0 0 0 2Z"/></svg>',
     code: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m11.28 3.22 4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L13.94 8l-3.72-3.72a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215Zm-6.56 0a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042L2.06 8l3.72 3.72a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L.47 8.53a.75.75 0 0 1 0-1.06Z"/></svg>',
     sun: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.061 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Z"/></svg>',
     pin: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M4.456.734a1.75 1.75 0 0 1 2.826.504l.613 1.327a3.081 3.081 0 0 0 2.084 1.707l2.454.584c1.332.317 1.8 1.972.832 2.94L11.06 10l3.72 3.72a.75.75 0 1 1-1.06 1.06L10 11.06l-2.204 2.205c-.968.968-2.623.5-2.94-.832l-.584-2.454a3.081 3.081 0 0 0-1.707-2.084l-1.327-.613a1.75 1.75 0 0 1-.504-2.826L4.456.734ZM5.92 1.866a.25.25 0 0 0-.404-.072L1.794 5.516a.25.25 0 0 0 .072.404l1.327.613A4.582 4.582 0 0 1 5.73 9.63l.584 2.454a.25.25 0 0 0 .42.119L9.47 9.47l.53-.53 2.203-2.204a.25.25 0 0 0-.119-.42l-2.454-.584a4.582 4.582 0 0 1-3.098-2.539L5.92 1.866Z"/></svg>',
-    search: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>',
-    folder: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75ZM1.5 2.75a.25.25 0 0 1 .25-.25H5a.25.25 0 0 1 .2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v8.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25V2.75Z"/></svg>',
+    search:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>',
+    folder:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M1.75 1A1.75 1.75 0 0 0 0 2.75v10.5C0 14.216.784 15 1.75 15h12.5A1.75 1.75 0 0 0 16 13.25v-8.5A1.75 1.75 0 0 0 14.25 3H7.5a.25.25 0 0 1-.2-.1l-.9-1.2C6.07 1.26 5.55 1 5 1H1.75ZM1.5 2.75a.25.25 0 0 1 .25-.25H5a.25.25 0 0 1 .2.1l.9 1.2c.33.44.85.7 1.4.7h6.75a.25.25 0 0 1 .25.25v8.5a.25.25 0 0 1-.25.25H1.75a.25.25 0 0 1-.25-.25V2.75Z"/></svg>',
     up: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.47 7.78a.75.75 0 0 1 0-1.06l4.25-4.25a.75.75 0 0 1 1.06 0l4.25 4.25a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018L9 4.81v7.44a.75.75 0 0 1-1.5 0V4.81L4.53 7.78a.75.75 0 0 1-1.06 0Z"/></svg>',
-    chevronRight: '<svg class="cael-icon-directional" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>',
-    chevronDown: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg>',
-    expandAll: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m8.177.677 2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25a.75.75 0 0 1-1.5 0V4H5.104a.25.25 0 0 1-.177-.427L7.823.677a.25.25 0 0 1 .354 0ZM7.25 10.75a.75.75 0 0 1 1.5 0V12h2.146a.25.25 0 0 1 .177.427l-2.896 2.896a.25.25 0 0 1-.354 0l-2.896-2.896A.25.25 0 0 1 5.104 12H7.25v-1.25Zm-5-2a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"/></svg>',
-    collapseAll: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M9 1a.75.75 0 0 0-1.5 0v2.19L5.53 1.22a.75.75 0 0 0-1.06 1.06l3.25 3.25a.75.75 0 0 0 1.06 0l3.25-3.25a.75.75 0 0 0-1.06-1.06L9 3.19V1Zm-1.5 14a.75.75 0 0 0 1.5 0v-2.19l1.97 1.97a.75.75 0 1 0 1.06-1.06l-3.25-3.25a.75.75 0 0 0-1.06 0l-3.25 3.25a.75.75 0 0 0 1.06 1.06l1.97-1.97V15Z"/></svg>',
-    filter: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M.75 3h14.5a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1 0-1.5ZM3 7.75A.75.75 0 0 1 3.75 7h8.5a.75.75 0 0 1 0 1.5h-8.5A.75.75 0 0 1 3 7.75Zm3 4a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>',
-    export: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14ZM7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>',
+    chevronRight:
+      '<svg class="cael-icon-directional" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M6.22 3.22a.75.75 0 0 1 1.06 0l4.25 4.25a.75.75 0 0 1 0 1.06l-4.25 4.25a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L9.94 8 6.22 4.28a.75.75 0 0 1 0-1.06Z"/></svg>',
+    chevronDown:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z"/></svg>',
+    expandAll:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="m8.177.677 2.896 2.896a.25.25 0 0 1-.177.427H8.75v1.25a.75.75 0 0 1-1.5 0V4H5.104a.25.25 0 0 1-.177-.427L7.823.677a.25.25 0 0 1 .354 0ZM7.25 10.75a.75.75 0 0 1 1.5 0V12h2.146a.25.25 0 0 1 .177.427l-2.896 2.896a.25.25 0 0 1-.354 0l-2.896-2.896A.25.25 0 0 1 5.104 12H7.25v-1.25Zm-5-2a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM6 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 6 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5ZM12 8a.75.75 0 0 1-.75.75h-.5a.75.75 0 0 1 0-1.5h.5A.75.75 0 0 1 12 8Zm2.25.75a.75.75 0 0 0 0-1.5h-.5a.75.75 0 0 0 0 1.5h.5Z"/></svg>',
+    collapseAll:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M9 1a.75.75 0 0 0-1.5 0v2.19L5.53 1.22a.75.75 0 0 0-1.06 1.06l3.25 3.25a.75.75 0 0 0 1.06 0l3.25-3.25a.75.75 0 0 0-1.06-1.06L9 3.19V1Zm-1.5 14a.75.75 0 0 0 1.5 0v-2.19l1.97 1.97a.75.75 0 1 0 1.06-1.06l-3.25-3.25a.75.75 0 0 0-1.06 0l-3.25 3.25a.75.75 0 0 0 1.06 1.06l1.97-1.97V15Z"/></svg>',
+    filter:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M.75 3h14.5a.75.75 0 0 1 0 1.5H.75a.75.75 0 0 1 0-1.5ZM3 7.75A.75.75 0 0 1 3.75 7h8.5a.75.75 0 0 1 0 1.5h-8.5A.75.75 0 0 1 3 7.75Zm3 4a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 0 1.5h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>',
+    export:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14ZM7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>',
     copy: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>',
-    globe: '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM5.78 8.75a9.64 9.64 0 0 0 1.363 4.177c.255.426.542.832.857 1.215.245-.296.551-.705.857-1.215A9.64 9.64 0 0 0 10.22 8.75Zm4.44-1.5a9.64 9.64 0 0 0-1.363-4.177c-.307-.51-.612-.919-.857-1.215a9.927 9.927 0 0 0-.857 1.215A9.64 9.64 0 0 0 5.78 7.25Zm-5.944 1.5H1.543a6.507 6.507 0 0 0 4.666 5.5c-.123-.181-.24-.365-.352-.552-.715-1.192-1.437-2.874-1.581-4.948Zm-2.733-1.5h2.733c.144-2.074.866-3.756 1.58-4.948.12-.197.237-.381.353-.552a6.507 6.507 0 0 0-4.666 5.5Zm10.181 1.5c-.144 2.074-.866 3.756-1.58 4.948-.12.197-.237.381-.353.552a6.507 6.507 0 0 0 4.666-5.5Zm2.733-1.5a6.507 6.507 0 0 0-4.666-5.5c.123.181.24.365.353.552.714 1.192 1.436 2.874 1.58 4.948Z"/></svg>',
+    globe:
+      '<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><path d="M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM5.78 8.75a9.64 9.64 0 0 0 1.363 4.177c.255.426.542.832.857 1.215.245-.296.551-.705.857-1.215A9.64 9.64 0 0 0 10.22 8.75Zm4.44-1.5a9.64 9.64 0 0 0-1.363-4.177c-.307-.51-.612-.919-.857-1.215a9.927 9.927 0 0 0-.857 1.215A9.64 9.64 0 0 0 5.78 7.25Zm-5.944 1.5H1.543a6.507 6.507 0 0 0 4.666 5.5c-.123-.181-.24-.365-.352-.552-.715-1.192-1.437-2.874-1.581-4.948Zm-2.733-1.5h2.733c.144-2.074.866-3.756 1.58-4.948.12-.197.237-.381.353-.552a6.507 6.507 0 0 0-4.666 5.5Zm10.181 1.5c-.144 2.074-.866 3.756-1.58 4.948-.12.197-.237.381-.353.552a6.507 6.507 0 0 0 4.666-5.5Zm2.733-1.5a6.507 6.507 0 0 0-4.666-5.5c.123.181.24.365.353.552.714 1.192 1.436 2.874 1.58 4.948Z"/></svg>',
   };
 
   // --- Shared Menu Popover & Standard Toolbar / Status Bar Chrome ---
@@ -2776,7 +3219,9 @@
   let popoverOnOpenMenu = null;
 
   function getActivePopover() {
-    return activeMenuPopover ? { kind: activeMenuPopover.kind, anchorId: activeMenuPopover.anchorId } : null;
+    return activeMenuPopover
+      ? { kind: activeMenuPopover.kind, anchorId: activeMenuPopover.anchorId }
+      : null;
   }
 
   function syncMenuBtnExpanded(anchorId, expanded) {
@@ -2826,7 +3271,8 @@
       closeMenuPopover(false);
     }
 
-    const returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : anchor;
+    const returnFocus =
+      document.activeElement instanceof HTMLElement ? document.activeElement : anchor;
     const pop = document.createElement("div");
     pop.className = "cael-popover popover cael-menu-popover";
     pop.setAttribute("role", "menu");
@@ -2862,7 +3308,10 @@
       btn.type = "button";
       btn.className = "menu-item";
       if (entry.id) btn.id = String(entry.id);
-      const role = entry.role === "menuitemcheckbox" || entry.role === "menuitemradio" ? entry.role : "menuitem";
+      const role =
+        entry.role === "menuitemcheckbox" || entry.role === "menuitemradio"
+          ? entry.role
+          : "menuitem";
       btn.setAttribute("role", role);
       if (role !== "menuitem") {
         btn.setAttribute("aria-checked", entry.checked ? "true" : "false");
@@ -2949,7 +3398,8 @@
           e.preventDefault();
           const rtlDir = document.documentElement.dir === "rtl";
           const delta = (e.key === "ArrowRight" ? 1 : -1) * (rtlDir ? -1 : 1);
-          const next = popoverMenuCycle[(curIdx + delta + popoverMenuCycle.length) % popoverMenuCycle.length];
+          const next =
+            popoverMenuCycle[(curIdx + delta + popoverMenuCycle.length) % popoverMenuCycle.length];
           popoverOnOpenMenu(next.kind, next.anchorId, true);
         }
       }
@@ -3080,7 +3530,7 @@
             closeMenuPopover(false);
             opts.onCommands();
           },
-        })
+        }),
       );
     }
 
@@ -3095,7 +3545,7 @@
             closeMenuPopover(false);
             opts.onAbout();
           },
-        })
+        }),
       );
     }
 
@@ -3135,7 +3585,7 @@
           title: tr("common.toolbar.zoom_out_title", "Zoom Out (Ctrl+-)"),
           ariaLabel: tr("common.toolbar.zoom_out_aria", "Zoom out"),
           onClick: opts.zoom.onOut,
-        })
+        }),
       );
       zoomGroup.appendChild(
         createToolbarButton({
@@ -3143,9 +3593,11 @@
           extraClass: "cael-ltr-isolate",
           label: `${pct}%`,
           title: tr("common.toolbar.zoom_reset_title", "Reset Zoom (Ctrl+0)"),
-          ariaLabel: tr("common.toolbar.zoom_reset_aria", "Reset zoom, {percent}%", { percent: pct }),
+          ariaLabel: tr("common.toolbar.zoom_reset_aria", "Reset zoom, {percent}%", {
+            percent: pct,
+          }),
           onClick: opts.zoom.onReset,
-        })
+        }),
       );
       zoomGroup.appendChild(
         createToolbarButton({
@@ -3154,7 +3606,7 @@
           title: tr("common.toolbar.zoom_in_title", "Zoom In (Ctrl+=)"),
           ariaLabel: tr("common.toolbar.zoom_in_aria", "Zoom in"),
           onClick: opts.zoom.onIn,
-        })
+        }),
       );
       rightGroup.appendChild(zoomGroup);
     }
@@ -3173,9 +3625,11 @@
           icon: "sun",
           label,
           title: tr("common.toolbar.theme_cycle_title", "Cycle Theme (Ctrl+Shift+T)"),
-          ariaLabel: tr("common.toolbar.theme_cycle_aria", "Theme: {mode}. Cycle theme mode", { mode: label }),
+          ariaLabel: tr("common.toolbar.theme_cycle_aria", "Theme: {mode}. Cycle theme mode", {
+            mode: label,
+          }),
           onClick: opts.theme.onCycle,
-        })
+        }),
       );
     }
 
@@ -3190,7 +3644,7 @@
           ariaLabel: tr("common.toolbar.always_on_top_aria", "Always on top"),
           ariaPressed: pinned,
           onClick: opts.pin.onToggle,
-        })
+        }),
       );
     }
 
@@ -3298,6 +3752,13 @@
     buildFontPrefsSection,
     renderThemeWarnings,
     buildThemeActionsSection,
+    ACCENT_PRESETS,
+    normalizeAccentValue,
+    resolveAccentHex,
+    renderAccentOverrideCss,
+    setAccentPreviewCss,
+    clearAccentPreviewCss,
+    buildAccentPrefsSection,
     openAboutModal,
     setUpdateResult,
     closeAboutModal,
