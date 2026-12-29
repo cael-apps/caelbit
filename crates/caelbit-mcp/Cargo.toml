@@ -11,8 +11,8 @@ caelbit-app = { path = "../caelbit-app" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tiny_http = "0.12"
-getrandom = "0.3"
-base64 = "0.22"
+getrandom = "0.4"
+base64 = "0.23"
 dirs = "7"
 
 # The small program the Claude desktop app starts; see src/helper.rs.

@@ -8,10 +8,10 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
-toml = "0.8"
+toml = "1.2"
 rayon = "1"
 memchr = "2"
-roxmltree = "0.20"
+roxmltree = "0.21"
 rhai = { version = "1.27", features = ["sync"] }
 tempfile = "3"
 # One-file tables: an ordinary zip, read and written in pure Rust (no C code, so it builds the same
