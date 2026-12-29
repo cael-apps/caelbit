@@ -7,6 +7,7 @@
 
 use std::io::{BufRead, Write};
 use std::ptr::{addr_of, read_volatile, write_volatile};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[repr(C)]
 struct Stats {
@@ -25,7 +26,7 @@ struct Player {
     stats: *mut Stats,
 }
 
-static mut PLAYER: *mut Player = std::ptr::null_mut();
+static PLAYER: AtomicUsize = AtomicUsize::new(0);
 static MARKER: [u8; 16] = *b"CAELBIT-TESTMARK";
 
 #[cfg(target_os = "linux")]
@@ -58,9 +59,7 @@ fn main() {
         pad: [0; 7],
         stats,
     }));
-    unsafe {
-        write_volatile(std::ptr::addr_of_mut!(PLAYER), player);
-    }
+    PLAYER.store(player as usize, Ordering::Release);
     std::hint::black_box(&MARKER);
     let (gold, health, xp, name, gold_copy) = unsafe {
         (
@@ -102,11 +101,12 @@ fn main() {
                     let g = read_volatile(addr_of!((*stats).gold));
                     let c = read_volatile(addr_of!((*stats).gold_copy));
                     let h = read_volatile(addr_of!((*stats).health));
-                    let p = read_volatile(addr_of!(PLAYER));
-                    println!(
-                        "{{\"gold\":{g},\"gold_copy\":{c},\"health\":{h},\"tag\":{}}}",
-                        (*p).tag
-                    );
+                    let tag = if PLAYER.load(Ordering::Acquire) == player as usize {
+                        read_volatile(addr_of!((*player).tag))
+                    } else {
+                        0
+                    };
+                    println!("{{\"gold\":{g},\"gold_copy\":{c},\"health\":{h},\"tag\":{tag}}}");
                 }
                 "quit" => break,
                 _ => {}
