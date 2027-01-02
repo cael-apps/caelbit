@@ -1614,6 +1614,159 @@ html[data-contrast="high"] .accent-color-input.is-selected {
   }
 }
 
+/* Virtualized Data Grid (window.CaelUI.createVirtualGrid) */
+.cael-vgrid {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--ui-font);
+  font-size: 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+
+.cael-vgrid-header {
+  display: flex;
+  align-items: stretch;
+  flex: 0 0 auto;
+  background: var(--bg-elevated);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 12px;
+  color: var(--text-muted);
+  user-select: none;
+}
+
+.cael-vgrid-colhead {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  padding-inline: 10px;
+  padding-block: 6px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: default;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cael-vgrid-colhead.is-sortable {
+  cursor: pointer;
+}
+
+.cael-vgrid-colhead.is-sortable:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}
+
+.cael-vgrid-colhead:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cael-vgrid-colhead.align-end,
+.cael-vgrid-cell.align-end {
+  justify-content: flex-end;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+
+.cael-vgrid-colhead.align-center,
+.cael-vgrid-cell.align-center {
+  justify-content: center;
+  text-align: center;
+}
+
+.cael-vgrid-sort-ind {
+  font-size: 10px;
+  opacity: 0.85;
+  flex: 0 0 auto;
+}
+
+.cael-vgrid-scroll {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  contain: layout style;
+}
+
+.cael-vgrid-scroll:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+
+.cael-vgrid-layer {
+  position: sticky;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  height: 0;
+  overflow: visible;
+  z-index: 1;
+}
+
+.cael-vgrid-spacer {
+  width: 100%;
+  pointer-events: none;
+}
+
+.cael-vgrid-row {
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  inset-inline-end: 0;
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border-bottom: 1px solid var(--border-muted);
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  will-change: transform;
+}
+
+.cael-vgrid-row:hover {
+  background: var(--bg-hover);
+}
+
+.cael-vgrid-row.is-selected {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+[dir="rtl"] .cael-vgrid-row.is-selected {
+  box-shadow: inset -3px 0 0 var(--accent);
+}
+
+.cael-vgrid-cell {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding-inline: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cael-vgrid-empty {
+  padding: 24px 16px;
+  text-align: center;
+  color: var(--text-muted);
+}
+
 /* Print Suppression for Shared Chrome */
 @media print {
   #skip-link,
