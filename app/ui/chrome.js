@@ -3797,6 +3797,365 @@
     barEl.appendChild(rightZone);
   }
 
+  // --- Virtualized Data Grid ---
+  const VIRTUAL_GRID_MAX_SPACER_PX = 8_000_000;
+
+  function createVirtualGrid(container, opts = {}) {
+    if (!container) {
+      throw new Error("createVirtualGrid requires a container element");
+    }
+    const rowHeight = Math.max(16, Math.round(Number(opts.rowHeight) || 28));
+    const overscan = Math.max(0, Math.min(40, Math.round(Number(opts.overscan ?? 6))));
+    const columns = Array.isArray(opts.columns) ? opts.columns.slice() : [];
+    const renderRow = typeof opts.renderRow === "function" ? opts.renderRow : null;
+    const onSelect = typeof opts.onSelect === "function" ? opts.onSelect : null;
+    const onActivate = typeof opts.onActivate === "function" ? opts.onActivate : null;
+    const onSort = typeof opts.onSort === "function" ? opts.onSort : null;
+    const emptyText = typeof opts.emptyText === "string" ? opts.emptyText : "";
+
+    let rowCount = Math.max(0, Math.floor(Number(opts.rowCount) || 0));
+    let selectedRow =
+      typeof opts.selectedRow === "number" && Number.isFinite(opts.selectedRow)
+        ? Math.floor(opts.selectedRow)
+        : -1;
+    let sortCol = typeof opts.sortCol === "string" ? opts.sortCol : null;
+    let sortAsc = opts.sortAsc !== false;
+    let lastRange = { start: 0, end: -1 };
+    let rafId = 0;
+    let destroyed = false;
+
+    const root = document.createElement("div");
+    root.className = "cael-vgrid";
+    root.setAttribute("role", "grid");
+    root.setAttribute("aria-rowcount", String(rowCount + (columns.length > 0 ? 1 : 0)));
+    root.setAttribute("aria-colcount", String(Math.max(1, columns.length)));
+    if (opts.ariaLabel) {
+      root.setAttribute("aria-label", String(opts.ariaLabel));
+    }
+
+    const colButtons = new Map();
+    if (columns.length > 0) {
+      const header = document.createElement("div");
+      header.className = "cael-vgrid-header";
+      header.setAttribute("role", "row");
+      header.setAttribute("aria-rowindex", "1");
+
+      columns.forEach((col, colIdx) => {
+        const key = String(col.key ?? colIdx);
+        const sortable = Boolean(col.sortable);
+        const cell = document.createElement(sortable ? "button" : "div");
+        cell.className = "cael-vgrid-colhead";
+        if (sortable) {
+          cell.type = "button";
+          cell.classList.add("is-sortable");
+        }
+        if (col.align === "end") cell.classList.add("align-end");
+        else if (col.align === "center") cell.classList.add("align-center");
+        if (col.className) cell.classList.add(String(col.className));
+        if (col.width) {
+          cell.style.flex = `0 0 ${String(col.width)}`;
+        } else {
+          cell.style.flex = "1 1 0";
+        }
+        cell.setAttribute("role", "columnheader");
+        cell.setAttribute("aria-colindex", String(colIdx + 1));
+
+        const labelSpan = document.createElement("span");
+        labelSpan.textContent = String(col.label ?? key);
+        cell.appendChild(labelSpan);
+
+        const sortInd = document.createElement("span");
+        sortInd.className = "cael-vgrid-sort-ind";
+        sortInd.setAttribute("aria-hidden", "true");
+        cell.appendChild(sortInd);
+
+        if (sortable) {
+          cell.addEventListener("click", () => {
+            if (destroyed) return;
+            if (sortCol === key) {
+              sortAsc = !sortAsc;
+            } else {
+              sortCol = key;
+              sortAsc = true;
+            }
+            syncSortHeaders();
+            if (onSort) onSort(sortCol, sortAsc);
+          });
+        }
+        colButtons.set(key, { cell, sortInd, sortable });
+        header.appendChild(cell);
+      });
+      root.appendChild(header);
+    }
+
+    function syncSortHeaders() {
+      colButtons.forEach(({ cell, sortInd, sortable }, key) => {
+        if (!sortable) return;
+        if (sortCol === key) {
+          cell.setAttribute("aria-sort", sortAsc ? "ascending" : "descending");
+          sortInd.textContent = sortAsc ? "▲" : "▼";
+        } else {
+          cell.setAttribute("aria-sort", "none");
+          sortInd.textContent = "";
+        }
+      });
+    }
+    syncSortHeaders();
+
+    const scrollEl = document.createElement("div");
+    scrollEl.className = "cael-vgrid-scroll";
+    scrollEl.tabIndex = 0;
+
+    const layerEl = document.createElement("div");
+    layerEl.className = "cael-vgrid-layer";
+    layerEl.setAttribute("role", "rowgroup");
+
+    const spacerEl = document.createElement("div");
+    spacerEl.className = "cael-vgrid-spacer";
+    spacerEl.setAttribute("aria-hidden", "true");
+
+    const emptyEl = document.createElement("div");
+    emptyEl.className = "cael-vgrid-empty hidden";
+    emptyEl.textContent = emptyText;
+
+    scrollEl.appendChild(layerEl);
+    scrollEl.appendChild(spacerEl);
+    scrollEl.appendChild(emptyEl);
+    root.appendChild(scrollEl);
+
+    container.textContent = "";
+    container.appendChild(root);
+
+    const pool = [];
+
+    function createPoolSlot() {
+      const rowEl = document.createElement("div");
+      rowEl.className = "cael-vgrid-row hidden";
+      rowEl.setAttribute("role", "row");
+      rowEl.style.height = `${rowHeight}px`;
+      const cells = [];
+      columns.forEach((col, colIdx) => {
+        const cell = document.createElement("div");
+        cell.className = "cael-vgrid-cell";
+        if (col.align === "end") cell.classList.add("align-end");
+        else if (col.align === "center") cell.classList.add("align-center");
+        if (col.className) cell.classList.add(String(col.className));
+        if (col.width) {
+          cell.style.flex = `0 0 ${String(col.width)}`;
+        } else {
+          cell.style.flex = "1 1 0";
+        }
+        cell.setAttribute("role", "gridcell");
+        cell.setAttribute("aria-colindex", String(colIdx + 1));
+        rowEl.appendChild(cell);
+        cells.push(cell);
+      });
+      const slot = { rowEl, cells, rowIndex: -1 };
+      rowEl.addEventListener("click", () => {
+        if (destroyed || slot.rowIndex < 0) return;
+        selectRow(slot.rowIndex, true);
+      });
+      rowEl.addEventListener("dblclick", () => {
+        if (destroyed || slot.rowIndex < 0) return;
+        if (onActivate) onActivate(slot.rowIndex);
+      });
+      layerEl.appendChild(rowEl);
+      return slot;
+    }
+
+    function ensurePoolSize(needed) {
+      while (pool.length < needed) {
+        pool.push(createPoolSlot());
+      }
+      for (let i = needed; i < pool.length; i += 1) {
+        pool[i].rowEl.classList.add("hidden");
+        pool[i].rowIndex = -1;
+      }
+    }
+
+    function computeMetrics() {
+      const viewportHeight = Math.max(rowHeight, scrollEl.clientHeight || rowHeight * 10);
+      const rawHeight = rowCount * rowHeight;
+      const spacerHeight = Math.min(rawHeight, VIRTUAL_GRID_MAX_SPACER_PX);
+      const maxScroll = Math.max(0, spacerHeight - viewportHeight);
+      const maxRowTop = Math.max(0, rawHeight - viewportHeight);
+      const clampedScroll = Math.max(0, Math.min(maxScroll, scrollEl.scrollTop || 0));
+      const virtualScrollTop =
+        rawHeight > VIRTUAL_GRID_MAX_SPACER_PX
+          ? maxScroll > 0
+            ? (clampedScroll / maxScroll) * maxRowTop
+            : 0
+          : clampedScroll;
+      return { viewportHeight, rawHeight, spacerHeight, maxScroll, maxRowTop, virtualScrollTop };
+    }
+
+    function renderNow() {
+      rafId = 0;
+      if (destroyed) return;
+      root.setAttribute("aria-rowcount", String(rowCount + (columns.length > 0 ? 1 : 0)));
+      if (rowCount === 0) {
+        spacerEl.style.height = "0px";
+        emptyEl.classList.toggle("hidden", !emptyText);
+        ensurePoolSize(0);
+        lastRange = { start: 0, end: -1 };
+        return;
+      }
+      emptyEl.classList.add("hidden");
+      const m = computeMetrics();
+      spacerEl.style.height = `${m.spacerHeight}px`;
+
+      const start = Math.max(0, Math.floor(m.virtualScrollTop / rowHeight) - overscan);
+      const end = Math.min(
+        rowCount - 1,
+        Math.ceil((m.virtualScrollTop + m.viewportHeight) / rowHeight) + overscan - 1,
+      );
+      const visibleSlots = Math.max(0, end - start + 1);
+      ensurePoolSize(visibleSlots);
+      lastRange = { start, end };
+
+      const headerOffset = columns.length > 0 ? 2 : 1;
+      for (let i = 0; i < visibleSlots; i += 1) {
+        const rowIndex = start + i;
+        const slot = pool[i];
+        slot.rowIndex = rowIndex;
+        const y = rowIndex * rowHeight - m.virtualScrollTop;
+        slot.rowEl.style.transform = `translateY(${y}px)`;
+        slot.rowEl.setAttribute("data-row-index", String(rowIndex));
+        slot.rowEl.setAttribute("aria-rowindex", String(rowIndex + headerOffset));
+        const isSel = rowIndex === selectedRow;
+        slot.rowEl.classList.toggle("is-selected", isSel);
+        slot.rowEl.setAttribute("aria-selected", isSel ? "true" : "false");
+        slot.rowEl.classList.remove("hidden");
+        if (renderRow) {
+          renderRow(slot.rowEl, rowIndex, slot.cells);
+        }
+      }
+    }
+
+    function scheduleRender() {
+      if (destroyed || rafId) return;
+      rafId = window.requestAnimationFrame(renderNow);
+    }
+
+    function scrollToRow(rowIndex) {
+      if (destroyed || rowCount === 0) return;
+      const target = Math.max(0, Math.min(rowCount - 1, Math.floor(Number(rowIndex) || 0)));
+      const m = computeMetrics();
+      const rowTop = target * rowHeight;
+      const rowBottom = rowTop + rowHeight;
+      let nextVirtual = m.virtualScrollTop;
+      if (rowTop < m.virtualScrollTop) {
+        nextVirtual = rowTop;
+      } else if (rowBottom > m.virtualScrollTop + m.viewportHeight) {
+        nextVirtual = rowBottom - m.viewportHeight;
+      } else {
+        return;
+      }
+      if (m.rawHeight > VIRTUAL_GRID_MAX_SPACER_PX && m.maxRowTop > 0) {
+        scrollEl.scrollTop = Math.round((nextVirtual / m.maxRowTop) * m.maxScroll);
+      } else {
+        scrollEl.scrollTop = Math.round(nextVirtual);
+      }
+      renderNow();
+    }
+
+    function selectRow(rowIndex, notify = false) {
+      if (destroyed) return;
+      if (rowCount === 0 || rowIndex < 0) {
+        selectedRow = -1;
+      } else {
+        selectedRow = Math.min(rowCount - 1, Math.floor(rowIndex));
+      }
+      renderNow();
+      if (notify && selectedRow >= 0 && onSelect) {
+        onSelect(selectedRow);
+      }
+    }
+
+    function onScroll() {
+      scheduleRender();
+    }
+
+    function onKeyDown(e) {
+      if (destroyed || rowCount === 0) return;
+      const pageRows = Math.max(1, Math.floor((scrollEl.clientHeight || rowHeight) / rowHeight));
+      let next = selectedRow;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        next = selectedRow < 0 ? 0 : Math.min(rowCount - 1, selectedRow + 1);
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        next = selectedRow < 0 ? 0 : Math.max(0, selectedRow - 1);
+      } else if (e.key === "PageDown") {
+        e.preventDefault();
+        next = selectedRow < 0 ? 0 : Math.min(rowCount - 1, selectedRow + pageRows);
+      } else if (e.key === "PageUp") {
+        e.preventDefault();
+        next = selectedRow < 0 ? 0 : Math.max(0, selectedRow - pageRows);
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        next = 0;
+      } else if (e.key === "End") {
+        e.preventDefault();
+        next = rowCount - 1;
+      } else if (e.key === "Enter" && selectedRow >= 0) {
+        e.preventDefault();
+        if (onActivate) onActivate(selectedRow);
+        return;
+      } else {
+        return;
+      }
+      scrollToRow(next);
+      selectRow(next, true);
+    }
+
+    scrollEl.addEventListener("scroll", onScroll, { passive: true });
+    scrollEl.addEventListener("keydown", onKeyDown);
+
+    let resizeObs = null;
+    if (typeof window.ResizeObserver === "function") {
+      resizeObs = new window.ResizeObserver(() => scheduleRender());
+      resizeObs.observe(scrollEl);
+    }
+
+    renderNow();
+
+    return {
+      setRowCount: (count) => {
+        if (destroyed) return;
+        rowCount = Math.max(0, Math.floor(Number(count) || 0));
+        if (selectedRow >= rowCount) selectedRow = rowCount - 1;
+        renderNow();
+      },
+      selectRow,
+      scrollToRow,
+      setSort: (col, asc = true) => {
+        if (destroyed) return;
+        sortCol = typeof col === "string" ? col : null;
+        sortAsc = asc !== false;
+        syncSortHeaders();
+      },
+      refresh: () => renderNow(),
+      getVisibleRange: () => ({ start: lastRange.start, end: lastRange.end }),
+      getPoolSize: () => pool.length,
+      destroy: () => {
+        if (destroyed) return;
+        destroyed = true;
+        if (rafId) {
+          window.cancelAnimationFrame(rafId);
+          rafId = 0;
+        }
+        if (resizeObs) {
+          resizeObs.disconnect();
+          resizeObs = null;
+        }
+        scrollEl.removeEventListener("scroll", onScroll);
+        scrollEl.removeEventListener("keydown", onKeyDown);
+        container.textContent = "";
+      },
+    };
+  }
+
   window.CaelUI = {
     ICONS,
     escapeHtml,
@@ -3836,6 +4195,7 @@
     getActivePopover,
     renderStandardToolbar,
     renderStandardStatusBar,
+    createVirtualGrid,
     spinIconButton,
     renderTabBar,
     themeDisplayName,
